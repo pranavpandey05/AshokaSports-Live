@@ -353,7 +353,9 @@ export const AITM_SPORTS: Sport[] = [
 ];
 
 export const KNOCKOUT_STAGES = [
+  "Group Stage (Round-Robin)",
   "Round 1 (Knockout)",
+  "Play-In / Eliminator",
   "Pre-Quarterfinal",
   "Quarterfinal",
   "Semifinal",

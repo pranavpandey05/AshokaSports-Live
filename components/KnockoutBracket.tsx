@@ -81,20 +81,11 @@ function stageIndex(label: string): number {
 
 function StatusBadge({
   status,
-  isBye,
   isWalkover,
 }: {
   status: BracketMatch["status"];
-  isBye?: boolean;
   isWalkover?: boolean;
 }) {
-  if (isBye) {
-    return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-        BYE
-      </span>
-    );
-  }
   if (isWalkover) {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
@@ -137,12 +128,6 @@ function MatchCard({ match }: { match: BracketMatch }) {
   const isFinal = isFinalStage(match.stage_label);
   const is3rd = isThirdPositionStage(match.stage_label);
 
-  const isBye =
-    Boolean(match.match_state?.bracket?.isBye) ||
-    match.team_a_score === "BYE" ||
-    match.team_b_score === "BYE" ||
-    (match.result_note || "").toUpperCase().includes("BYE");
-
   const isWalkover =
     Boolean(match.match_state?.bracket?.isWalkover) ||
     match.team_a_score === "W/O" ||
@@ -157,8 +142,8 @@ function MatchCard({ match }: { match: BracketMatch }) {
   const teamAWon = isDone && winnerCode && winnerCode === teamA?.short_code;
   const teamBWon = isDone && winnerCode && winnerCode === teamB?.short_code;
 
-  const teamALabel = teamA?.short_code ?? (isBye ? "BYE" : "TBD");
-  const teamBLabel = teamB?.short_code ?? (isBye ? "BYE" : "TBD");
+  const teamALabel = teamA?.short_code ?? "TBD";
+  const teamBLabel = teamB?.short_code ?? "TBD";
 
   const stageBadgeClass = isFinal
     ? "bg-blue-600 text-white"
@@ -172,8 +157,6 @@ function MatchCard({ match }: { match: BracketMatch }) {
       className={`block rounded-xl border shadow-xs transition-all hover:shadow-md hover:-translate-y-0.5 group ${
         isLive
           ? "border-red-300 bg-red-50/60 ring-1 ring-red-300/40"
-          : isBye
-          ? "border-indigo-200 bg-indigo-50/30"
           : isWalkover
           ? "border-amber-200 bg-amber-50/30"
           : isDone
@@ -188,8 +171,6 @@ function MatchCard({ match }: { match: BracketMatch }) {
             ? "bg-blue-600/10 border-b border-blue-200"
             : is3rd
             ? "bg-amber-500/10 border-b border-amber-200"
-            : isBye
-            ? "bg-indigo-500/10 border-b border-indigo-200"
             : "bg-slate-50 border-b border-slate-100"
         }`}
       >
@@ -198,7 +179,7 @@ function MatchCard({ match }: { match: BracketMatch }) {
         >
           {match.stage_label}
         </span>
-        <StatusBadge status={match.status} isBye={isBye} isWalkover={isWalkover} />
+        <StatusBadge status={match.status} isWalkover={isWalkover} />
       </div>
 
       {/* Teams */}
@@ -216,9 +197,7 @@ function MatchCard({ match }: { match: BracketMatch }) {
             />
             <span
               className={`text-sm truncate ${
-                !teamA && isBye
-                  ? "italic font-semibold text-indigo-500"
-                  : teamAWon
+                teamAWon
                   ? "font-extrabold text-[#0F172A]"
                   : "font-semibold text-[#334155]"
               }`}
@@ -258,9 +237,7 @@ function MatchCard({ match }: { match: BracketMatch }) {
             />
             <span
               className={`text-sm truncate ${
-                !teamB && isBye
-                  ? "italic font-semibold text-indigo-500"
-                  : teamBWon
+                teamBWon
                   ? "font-extrabold text-[#0F172A]"
                   : "font-semibold text-[#334155]"
               }`}
@@ -281,17 +258,14 @@ function MatchCard({ match }: { match: BracketMatch }) {
         </div>
       </div>
 
-      {/* Result / BYE / Walkover note */}
-      {(match.result_note || isBye || isWalkover) && isDone && (
+      {/* Result / Walkover note */}
+      {(match.result_note || isWalkover) && isDone && (
         <div
           className={`px-3 pb-2 text-[10px] italic truncate ${
-            isBye ? "text-indigo-700 font-semibold" : isWalkover ? "text-amber-800 font-semibold" : "text-slate-500"
+            isWalkover ? "text-amber-800 font-semibold" : "text-slate-500"
           }`}
         >
-          {match.result_note ||
-            (isBye
-              ? `${winnerCode || "Team"} auto-advanced (BYE)`
-              : `${winnerCode || "Team"} won by Walkover (W/O)`)}
+          {match.result_note || `${winnerCode || "Team"} won by Walkover (W/O)`}
         </div>
       )}
 

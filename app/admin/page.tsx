@@ -47,6 +47,7 @@ import {
 import { CricketSquadManager } from "@/components/scorer/CricketSquadManager";
 import {
   generateKnockoutDraw,
+  buildNextStageMatches,
   propagateMatchProgression,
   deleteFixtureSafely,
 } from "@/lib/utils/knockoutBracket";
@@ -118,6 +119,9 @@ interface DraftDrawState {
   totalOvers: number | null;
   participatingDepts: string[];
   matches: DraftDrawMatch[];
+  isNextStage?: boolean;
+  stageTitle?: string;
+  bronzeTeam?: { id: string; code: string } | null;
 }
 
 interface AuditLogDisplay {
@@ -216,6 +220,7 @@ export default function AdminPage() {
   const [isGeneratingDraw, setIsGeneratingDraw] = useState<boolean>(false);
   const [draftDraw, setDraftDraw] = useState<DraftDrawState | null>(null);
   const [isApprovingDraw, setIsApprovingDraw] = useState<boolean>(false);
+  const [approvingMatchId, setApprovingMatchId] = useState<string | null>(null);
   const [fixturesSportFilter, setFixturesSportFilter] = useState<string>("ALL");
   const [fixturesGenderFilter, setFixturesGenderFilter] = useState<"all" | "boys" | "girls">("all");
   const [walkoverPickerMatchId, setWalkoverPickerMatchId] = useState<string | null>(null);
@@ -460,24 +465,22 @@ export default function AdminPage() {
           setErrorNotification(`Unable to load fixtures from Supabase: ${error.message}`);
         } else if (data) {
           setFixturesList(
-            data.map((m: any) => {
-              const isBye = Boolean(m.match_state?.bracket?.isBye);
-              return {
-                id: m.id,
-                sport_id: m.sport_id,
-                sport_name: m.sport?.name || "Sport",
-                bracket_gender: m.bracket_gender,
-                stage_label: m.stage_label || "Round 1 (Knockout)",
-                team_a_id: m.team_a_id || null,
-                team_b_id: m.team_b_id || null,
-                team_a_code: m.team_a?.short_code || (isBye && !m.team_a_id ? "BYE" : "TBD"),
-                team_b_code: m.team_b?.short_code || (isBye && !m.team_b_id ? "BYE" : "TBD"),
-                winner_id: m.winner_id || null,
-                result_note: m.result_note || null,
-                team_a_score: m.team_a_score ?? null,
-                team_b_score: m.team_b_score ?? null,
-                venue: m.venue || "Campus Ground",
-                scheduled_at: m.scheduled_at
+            data.map((m: any) => ({
+              id: m.id,
+              sport_id: m.sport_id,
+              sport_name: m.sport?.name || "Sport",
+              bracket_gender: m.bracket_gender,
+              stage_label: m.stage_label || "Round 1 (Knockout)",
+              team_a_id: m.team_a_id || null,
+              team_b_id: m.team_b_id || null,
+              team_a_code: m.team_a?.short_code || "TBD",
+              team_b_code: m.team_b?.short_code || "TBD",
+              winner_id: m.winner_id || null,
+              result_note: m.result_note || null,
+              team_a_score: m.team_a_score ?? null,
+              team_b_score: m.team_b_score ?? null,
+              venue: m.venue || "Campus Ground",
+              scheduled_at: m.scheduled_at
                   ? new Date(m.scheduled_at).toLocaleDateString() +
                     " " +
                     new Date(m.scheduled_at).toLocaleTimeString([], {
@@ -489,8 +492,7 @@ export default function AdminPage() {
                 is_locked: !!m.is_locked,
                 total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
                 match_state: m.match_state || null,
-              };
-            })
+            }))
           );
         }
       } catch (err: any) {
@@ -1306,30 +1308,27 @@ export default function AdminPage() {
       codeById[id] = c;
     }
 
-    return rawRows.map((r) => {
-      const isBye = Boolean(r.match_state?.bracket?.isBye);
-      return {
-        id: r.id,
-        sport_id: r.sport_id,
-        sport_name: sportName,
-        bracket_gender: r.bracket_gender,
-        stage_label: r.stage_label,
-        team_a_id: r.team_a_id ?? null,
-        team_b_id: r.team_b_id ?? null,
-        team_a_code: r.team_a_id ? codeById[r.team_a_id] || "TEAM" : isBye ? "BYE" : "TBD",
-        team_b_code: r.team_b_id ? codeById[r.team_b_id] || "TEAM" : isBye ? "BYE" : "TBD",
-        winner_id: r.winner_id || null,
-        result_note: r.result_note || null,
-        team_a_score: r.team_a_score ?? null,
-        team_b_score: r.team_b_score ?? null,
-        venue: r.venue,
-        scheduled_at: r.scheduled_at,
-        status: r.status,
-        is_locked: !!r.is_locked,
-        total_overs: r.total_overs ?? null,
-        match_state: r.match_state || null,
-      };
-    });
+    return rawRows.map((r) => ({
+      id: r.id,
+      sport_id: r.sport_id,
+      sport_name: sportName,
+      bracket_gender: r.bracket_gender,
+      stage_label: r.stage_label,
+      team_a_id: r.team_a_id ?? null,
+      team_b_id: r.team_b_id ?? null,
+      team_a_code: r.team_a_id ? codeById[r.team_a_id] || "TEAM" : "TBD",
+      team_b_code: r.team_b_id ? codeById[r.team_b_id] || "TEAM" : "TBD",
+      winner_id: r.winner_id || null,
+      result_note: r.result_note || null,
+      team_a_score: r.team_a_score ?? null,
+      team_b_score: r.team_b_score ?? null,
+      venue: r.venue,
+      scheduled_at: r.scheduled_at,
+      status: r.status,
+      is_locked: !!r.is_locked,
+      total_overs: r.total_overs ?? null,
+      match_state: r.match_state || null,
+    }));
   };
 
   // Step 1: Generate a Draft Knockout Draw in local state (requires explicit approval before persisting)
@@ -1424,14 +1423,14 @@ export default function AdminPage() {
       ...draftDraw,
       matches: buildDraftMatches(generatedRows, draftDraw.sportName),
     });
-    showSuccess(`Reshuffled ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}) draft matchups & BYEs.`);
+    showSuccess(`Reshuffled ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}) draft matchups.`);
   };
 
-  // Manually edit Team A / Team B / BYE inside the Draft Bracket Preview
+  // Manually edit Team A / Team B inside the Draft Bracket Preview
   const handleEditDraftSlot = (matchId: string, side: "A" | "B", newCode: string) => {
     if (!draftDraw) return;
     const resolveId = (code: string): string | null => {
-      if (!code || code === "TBD" || code === "BYE") return null;
+      if (!code || code === "TBD") return null;
       return (
         deptIdByCode[code.toUpperCase()] ||
         `dept-${code.toLowerCase().replace(/\./g, "")}`
@@ -1448,66 +1447,10 @@ export default function AdminPage() {
     const nextAId = side === "A" ? resolveId(newCode) : target.team_a_id;
     const nextBId = side === "B" ? resolveId(newCode) : target.team_b_id;
 
-    const isByeMatch =
-      (nextACode === "BYE" && Boolean(nextBId)) ||
-      (nextBCode === "BYE" && Boolean(nextAId));
-    const byeWinnerId = isByeMatch ? (nextACode === "BYE" ? nextBId : nextAId) : null;
-    const byeWinnerCode = isByeMatch ? (nextACode === "BYE" ? nextBCode : nextACode) : null;
-    const sportKey = normalizeSportKey(draftDraw.sportName);
-
     target.team_a_id = nextAId;
     target.team_b_id = nextBId;
     target.team_a_code = nextACode;
     target.team_b_code = nextBCode;
-
-    if (isByeMatch && byeWinnerId && byeWinnerCode) {
-      target.status = "completed";
-      target.is_locked = true;
-      target.winner_id = byeWinnerId;
-      target.team_a_score = nextACode === "BYE" ? "—" : "BYE";
-      target.team_b_score = nextBCode === "BYE" ? "—" : "BYE";
-      target.result_note = `${byeWinnerCode} auto-advanced (BYE)`;
-      target.match_state = {
-        ...(target.match_state || {}),
-        bracket: {
-          ...(target.match_state?.bracket || {}),
-          isBye: true,
-          byeTeamCode: byeWinnerCode,
-        },
-      };
-    } else {
-      target.status = "scheduled";
-      target.is_locked = false;
-      target.winner_id = null;
-      target.team_a_score = sportKey === "cricket" ? "0/0" : "0";
-      target.team_b_score = sportKey === "cricket" ? "0/0" : "0";
-      target.result_note = null;
-      target.match_state = {
-        ...(target.match_state || {}),
-        bracket: {
-          ...(target.match_state?.bracket || {}),
-          isBye: false,
-          byeTeamCode: null,
-        },
-      };
-    }
-
-    // Update linked next-round slot in the draft if this match feeds into one
-    const nextMatchId = target.match_state?.bracket?.nextMatchId;
-    const nextMatchSlot = target.match_state?.bracket?.nextMatchSlot;
-    if (nextMatchId && nextMatchSlot) {
-      const nextIdx = nextMatches.findIndex((m) => m.id === nextMatchId);
-      if (nextIdx !== -1) {
-        const nextRow = nextMatches[nextIdx];
-        if (nextMatchSlot === "A") {
-          nextRow.team_a_id = byeWinnerId;
-          nextRow.team_a_code = byeWinnerCode || "TBD";
-        } else {
-          nextRow.team_b_id = byeWinnerId;
-          nextRow.team_b_code = byeWinnerCode || "TBD";
-        }
-      }
-    }
 
     setDraftDraw({ ...draftDraw, matches: nextMatches });
   };
@@ -1570,9 +1513,10 @@ export default function AdminPage() {
     );
 
     if (
+      !draftDraw.isNextStage &&
       existingForSport.length > 0 &&
       !confirm(
-        `${existingForSport.length} existing fixture(s) found for ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}). Replace them with this approved Knockout Draw?`
+        `${existingForSport.length} existing fixture(s) found for ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}). Replace them with this approved opening draw?`
       )
     ) {
       return;
@@ -1582,7 +1526,7 @@ export default function AdminPage() {
     setErrorNotification(null);
 
     try {
-      if (existingForSport.length > 0) {
+      if (!draftDraw.isNextStage && existingForSport.length > 0) {
         const { error: delErr } = await (supabase as any)
           .from("matches")
           .delete()
@@ -1662,15 +1606,17 @@ export default function AdminPage() {
 
       setFixturesList((prev) => [
         ...newItems,
-        ...prev.filter(
-          (f) =>
-            !(
-              (f.sport_id
-                ? f.sport_id === draftDraw.sportId
-                : f.sport_name.toLowerCase() === draftDraw.sportName.toLowerCase()) &&
-              f.bracket_gender === draftDraw.bracketGender
-            )
-        ),
+        ...(draftDraw.isNextStage
+          ? prev
+          : prev.filter(
+              (f) =>
+                !(
+                  (f.sport_id
+                    ? f.sport_id === draftDraw.sportId
+                    : f.sport_name.toLowerCase() === draftDraw.sportName.toLowerCase()) &&
+                  f.bracket_gender === draftDraw.bracketGender
+                )
+            )),
       ]);
 
       // Focus Active Fixtures view on the approved sport & bracket
@@ -1680,17 +1626,190 @@ export default function AdminPage() {
       await addAuditLog(
         "INSERT",
         "matches",
-        `Approved & published ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}) Knockout Draw (${draftDraw.matches.length} bracket slots)`
+        `Approved & published ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}) Draw (${draftDraw.matches.length} matches)`
       );
       showSuccess(
-        `Approved & published ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}) Knockout Draw (${draftDraw.matches.length} fixtures)!`
+        `Approved & published ${draftDraw.sportName} (${draftDraw.bracketGender.toUpperCase()}) (${draftDraw.matches.length} fixtures)!`
       );
       setDraftDraw(null);
     } catch (err: any) {
-      showError(err?.message || "Unexpected error approving Knockout Draw.");
+      showError(err?.message || "Unexpected error approving Draw.");
     } finally {
       setIsApprovingDraw(false);
     }
+  };
+
+  // Approve & Schedule ONE single match at a time from the Draft Preview
+  const handleApproveSingleDraftMatch = async (matchId: string) => {
+    if (!draftDraw) return;
+    const m = draftDraw.matches.find((row) => row.id === matchId);
+    if (!m) return;
+
+    if (!m.team_a_id || !m.team_b_id) {
+      showError("Both Team A and Team B must be assigned before approving a match.");
+      return;
+    }
+
+    setApprovingMatchId(matchId);
+    setErrorNotification(null);
+
+    try {
+      const rowToInsert = {
+        id: m.id,
+        sport_id: draftDraw.sportId,
+        bracket_gender: draftDraw.bracketGender,
+        stage_label: m.stage_label,
+        team_a_id: m.team_a_id,
+        team_b_id: m.team_b_id,
+        venue: m.venue,
+        scheduled_at: m.scheduled_at,
+        status: m.status,
+        team_a_score: m.team_a_score,
+        team_b_score: m.team_b_score,
+        winner_id: m.winner_id,
+        result_note: m.result_note,
+        is_locked: m.is_locked,
+        total_overs: m.total_overs,
+        match_state: m.match_state,
+      };
+
+      let { error: insertErr } = await (supabase as any)
+        .from("matches")
+        .insert([rowToInsert]);
+
+      if (insertErr && isMissingMatchColumnError(insertErr)) {
+        const { total_overs, match_state, ...rest } = rowToInsert;
+        const fallbackRes = await (supabase as any)
+          .from("matches")
+          .insert([rest]);
+        insertErr = fallbackRes.error;
+      }
+
+      if (insertErr) {
+        showError(`Failed to approve match: ${insertErr.message}`);
+        return;
+      }
+
+      const newItem: AdminMatchItem = {
+        id: m.id,
+        sport_id: draftDraw.sportId,
+        sport_name: draftDraw.sportName,
+        bracket_gender: draftDraw.bracketGender,
+        stage_label: m.stage_label,
+        team_a_id: m.team_a_id,
+        team_b_id: m.team_b_id,
+        team_a_code: m.team_a_code,
+        team_b_code: m.team_b_code,
+        winner_id: m.winner_id,
+        result_note: m.result_note,
+        team_a_score: m.team_a_score,
+        team_b_score: m.team_b_score,
+        venue: m.venue,
+        scheduled_at: m.scheduled_at
+          ? new Date(m.scheduled_at).toLocaleDateString() +
+            " " +
+            new Date(m.scheduled_at).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : "TBD",
+        status: m.status,
+        is_locked: m.is_locked,
+        total_overs: m.total_overs,
+        match_state: m.match_state,
+      };
+
+      setFixturesList((prev) => [newItem, ...prev]);
+      setFixturesSportFilter(draftDraw.sportName);
+      setFixturesGenderFilter(draftDraw.bracketGender);
+
+      const remaining = draftDraw.matches.filter((row) => row.id !== matchId);
+      setDraftDraw(remaining.length > 0 ? { ...draftDraw, matches: remaining } : null);
+
+      await addAuditLog(
+        "INSERT",
+        "matches",
+        `Approved & scheduled single match: ${m.team_a_code} vs ${m.team_b_code} (${draftDraw.sportName} • ${m.stage_label})`
+      );
+      showSuccess(
+        `Scheduled ${m.team_a_code} vs ${m.team_b_code} (${m.stage_label})!`
+      );
+    } catch (err: any) {
+      showError(err?.message || "Unexpected error scheduling match.");
+    } finally {
+      setApprovingMatchId(null);
+    }
+  };
+
+  // Unlock the next sequential tournament stage once prerequisite matches are completed & locked
+  const handleUnlockNextStage = (sportName: string, bracketGender: "boys" | "girls") => {
+    const targetSport = sportsList.find(
+      (s) => s.name.toLowerCase() === sportName.toLowerCase() || s.id === sportName
+    );
+    const resolvedSportId = targetSport
+      ? targetSport.id
+      : `sport-${sportName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
+    const sportMatches = fixturesList.filter(
+      (f) =>
+        (f.sport_id
+          ? f.sport_id === resolvedSportId
+          : f.sport_name.toLowerCase() === sportName.toLowerCase()) &&
+        f.bracket_gender === bracketGender
+    );
+
+    const parsedDate = new Date(
+      drawDateTime.includes("T") ? drawDateTime : drawDateTime.replace(" ", "T")
+    );
+    const baseIso = isNaN(parsedDate.getTime())
+      ? new Date().toISOString()
+      : parsedDate.toISOString();
+
+    const sportKey = normalizeSportKey(sportName);
+    const result = buildNextStageMatches({
+      existingMatches: sportMatches.map((m) => ({
+        id: m.id,
+        stage_label: m.stage_label,
+        team_a_id: m.team_a_id,
+        team_b_id: m.team_b_id,
+        team_a_code: m.team_a_code,
+        team_b_code: m.team_b_code,
+        winner_id: m.winner_id,
+        status: m.status,
+        is_locked: m.is_locked,
+        match_state: m.match_state,
+      })),
+      sportId: resolvedSportId,
+      sportName,
+      bracketGender,
+      venue: drawVenue,
+      scheduledAtIso: baseIso,
+      totalOvers: sportKey === "cricket" ? drawTotalOvers : null,
+    });
+
+    if (!result.ready || result.matches.length === 0) {
+      showError(result.reason || "Next stage is not ready to unlock yet.");
+      return;
+    }
+
+    const draftMatches = buildDraftMatches(result.matches, sportName);
+    setDraftDraw({
+      sportId: resolvedSportId,
+      sportName,
+      bracketGender,
+      venue: drawVenue.trim() || "Main Campus Ground",
+      startDateIso: baseIso,
+      totalOvers: sportKey === "cricket" ? drawTotalOvers : null,
+      participatingDepts: [],
+      matches: draftMatches,
+      isNextStage: true,
+      stageTitle: result.stageTitle,
+      bronzeTeam: result.bronzeTeam || null,
+    });
+
+    showSuccess(
+      `${result.stageTitle} — review venue & time below and approve one match at a time.`
+    );
   };
 
   // Helper to apply progression updates in local state after Supabase propagation
@@ -1730,7 +1849,7 @@ export default function AdminPage() {
     if (!target) return;
 
     const resolveId = (code: string): string | null => {
-      if (!code || code === "TBD" || code === "BYE") return null;
+      if (!code || code === "TBD") return null;
       return (
         deptIdByCode[code.toUpperCase()] ||
         `dept-${code.toLowerCase().replace(/\./g, "")}`
@@ -1742,37 +1861,11 @@ export default function AdminPage() {
     const nextAId = side === "A" ? resolveId(newCode) : target.team_a_id ?? resolveId(target.team_a_code);
     const nextBId = side === "B" ? resolveId(newCode) : target.team_b_id ?? resolveId(target.team_b_code);
 
-    const isAssigningBye = newCode === "BYE";
-    const otherHasTeam = side === "A" ? Boolean(nextBId) : Boolean(nextAId);
-    const byeWinnerId = isAssigningBye && otherHasTeam ? (side === "A" ? nextBId : nextAId) : null;
-    const byeWinnerCode = isAssigningBye && otherHasTeam ? (side === "A" ? nextBCode : nextACode) : null;
-
-    const nextBracketState = {
-      ...(target.match_state?.bracket || {}),
-      isBye: Boolean(byeWinnerId),
-      byeTeamCode: byeWinnerCode,
-    };
-
-    const nextMatchState = {
-      ...(target.match_state || {}),
-      bracket: nextBracketState,
-    };
-
     const updatePayload: Record<string, any> = {
       team_a_id: nextAId,
       team_b_id: nextBId,
       updated_at: new Date().toISOString(),
     };
-
-    if (byeWinnerId && byeWinnerCode) {
-      updatePayload.status = "completed";
-      updatePayload.is_locked = true;
-      updatePayload.winner_id = byeWinnerId;
-      updatePayload.team_a_score = side === "A" ? "—" : "BYE";
-      updatePayload.team_b_score = side === "B" ? "—" : "BYE";
-      updatePayload.result_note = `${byeWinnerCode} auto-advanced (BYE)`;
-      updatePayload.match_state = nextMatchState;
-    }
 
     const hasSupabaseUrl =
       process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -1788,10 +1881,6 @@ export default function AdminPage() {
         showError(`Failed to update match slot: ${error.message}`);
         return;
       }
-
-      if (byeWinnerId) {
-        await propagateMatchProgression(supabase, matchId, byeWinnerId, null);
-      }
     }
 
     setFixturesList((prev) =>
@@ -1803,28 +1892,12 @@ export default function AdminPage() {
               team_b_id: nextBId,
               team_a_code: nextACode,
               team_b_code: nextBCode,
-              ...(byeWinnerId && byeWinnerCode
-                ? {
-                    status: "completed" as const,
-                    is_locked: true,
-                    winner_id: byeWinnerId,
-                    team_a_score: side === "A" ? "—" : "BYE",
-                    team_b_score: side === "B" ? "—" : "BYE",
-                    result_note: `${byeWinnerCode} auto-advanced (BYE)`,
-                    match_state: nextMatchState,
-                  }
-                : {}),
             }
           : m
       )
     );
 
-    if (byeWinnerId && byeWinnerCode) {
-      applyLocalProgression(matchId, byeWinnerId, byeWinnerCode, null, null, target.match_state);
-      showSuccess(`Assigned BYE — ${byeWinnerCode} auto-advanced to the next round.`);
-    } else {
-      showSuccess(`Updated matchup to ${nextACode} vs ${nextBCode}.`);
-    }
+    showSuccess(`Updated matchup to ${nextACode} vs ${nextBCode}.`);
   };
 
   // Swap Team A and Team B slots on a scheduled match
@@ -1878,7 +1951,7 @@ export default function AdminPage() {
 
     const resolveId = (code: string, existing?: string | null): string | null => {
       if (existing) return existing;
-      if (!code || code === "TBD" || code === "BYE") return null;
+      if (!code || code === "TBD") return null;
       return (
         deptIdByCode[code.toUpperCase()] ||
         `dept-${code.toLowerCase().replace(/\./g, "")}`
@@ -1893,8 +1966,8 @@ export default function AdminPage() {
     const loserId = winnerSide === "A" ? teamBId : teamAId;
     const loserCode = winnerSide === "A" ? target.team_b_code : target.team_a_code;
 
-    if (!winnerId || winnerCode === "TBD" || winnerCode === "BYE") {
-      showError("Cannot declare Walkover for an unassigned TBD/BYE slot.");
+    if (!winnerId || winnerCode === "TBD") {
+      showError("Cannot declare Walkover for an unassigned TBD slot.");
       return;
     }
 
@@ -1959,7 +2032,7 @@ export default function AdminPage() {
       winnerId,
       winnerCode,
       loserId,
-      loserCode !== "TBD" && loserCode !== "BYE" ? loserCode : null,
+      loserCode !== "TBD" ? loserCode : null,
       target.match_state
     );
     setWalkoverPickerMatchId(null);
@@ -2701,17 +2774,17 @@ export default function AdminPage() {
             </form>
           </section>
 
-          {/* Smart Knockout Draw Generator (Auto-BYE & Auto-Progression) */}
+          {/* Fair-Chance Tournament Draw Generator (No BYEs • Sequential Stage Unlock) */}
           <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <Swords className="w-4 h-4 text-[#1E3A8A]" />
                 <div>
                   <h2 className="text-base font-extrabold text-[#0F172A]">
-                    Smart Knockout Draw Generator (Auto-BYE &amp; Progression)
+                    Fair-Chance Draw Generator (Zero BYEs &amp; Sequential Stages)
                   </h2>
                   <p className="text-xs text-[#475569]">
-                    Select only the participating departments for a sport. Automatically sizes the bracket, assigns balanced BYEs, and links rounds through Final &amp; 3rd Position Match.
+                    Every team plays to advance—no free passes. Generates only the opening stage for one-by-one match approval; later rounds unlock automatically once prerequisite matches lock.
                   </p>
                 </div>
               </div>
@@ -2857,18 +2930,16 @@ export default function AdminPage() {
                     {(() => {
                       const n = drawParticipatingDepts.length;
                       if (n < 2) return "Select at least 2 teams to preview draw";
-                      let p = 2;
-                      while (p < n) p *= 2;
-                      const byes = p - n;
-                      const rounds =
-                        p === 2
-                          ? "Direct Final"
-                          : p === 4
-                          ? "Semifinals → 3rd Position Match + Final"
-                          : p === 8
-                          ? "Quarterfinals → Semifinals → 3rd Position Match + Final"
-                          : "Round 1 → Quarterfinals → Semifinals → 3rd Position Match + Final";
-                      return `${n} Teams → ${p}-Slot Bracket (${byes} auto-BYE${byes === 1 ? "" : "s"}): ${rounds}`;
+                      if (n === 2) return "2 Teams → Direct Final (1 Match • Zero BYEs)";
+                      if (n === 3) {
+                        return "3 Teams → 3-Match Group Stage (Round-Robin) → Top 2 to Final, 3rd earns Bronze (5 pts)";
+                      }
+                      if (n % 2 === 0) {
+                        const opening =
+                          n === 4 ? "2 Semifinals" : n === 8 ? "4 Quarterfinals" : `${n / 2} Round 1 Matches`;
+                        return `${n} Teams (Even) → ${opening} (Zero BYEs • Next stages unlock after completion)`;
+                      }
+                      return `${n} Teams (Odd) → ${(n - 1) / 2} Round 1 Matches + 1 Play-In / Eliminator (Zero BYEs • Every team plays)`;
                     })()}
                   </div>
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569] cursor-pointer">
@@ -2894,7 +2965,7 @@ export default function AdminPage() {
               </div>
             </form>
 
-            {/* Draft Bracket Preview (Requires explicit Approval before adding to public.matches) */}
+            {/* Draft Bracket Preview (Requires explicit one-by-one or batch Approval before adding to public.matches) */}
             {draftDraw && (
               <div className="mt-5 rounded-xl border-2 border-amber-300 bg-amber-50/40 p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-amber-200">
@@ -2906,21 +2977,33 @@ export default function AdminPage() {
                       <span className="text-sm font-extrabold text-[#0F172A]">
                         {draftDraw.sportName} ({draftDraw.bracketGender === "boys" ? "Boys Bracket" : "Girls Bracket"})
                       </span>
+                      {draftDraw.stageTitle && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
+                          {draftDraw.stageTitle}
+                        </span>
+                      )}
+                      {draftDraw.bronzeTeam && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                          3rd Place Bronze (5 pts): {draftDraw.bronzeTeam.code}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-[#475569] mt-1">
-                      Review all {draftDraw.matches.length} generated slots, reshuffle teams, or manually edit matchups, stages, venues, and times before approving.
+                      Approve and schedule one match at a time with its venue &amp; time, or use &quot;Approve All&quot; once reviewed.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={handleShuffleDraftDraw}
-                      className="px-3 py-2 rounded-lg bg-white hover:bg-slate-50 text-[#0F172A] border border-[#E2E8F0] text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs"
-                    >
-                      <Shuffle className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                      <span>Shuffle Teams</span>
-                    </button>
+                    {!draftDraw.isNextStage && (
+                      <button
+                        type="button"
+                        onClick={handleShuffleDraftDraw}
+                        className="px-3 py-2 rounded-lg bg-white hover:bg-slate-50 text-[#0F172A] border border-[#E2E8F0] text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs"
+                      >
+                        <Shuffle className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                        <span>Shuffle Teams</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDraftDraw(null)}
@@ -2933,11 +3016,11 @@ export default function AdminPage() {
                       type="button"
                       disabled={isApprovingDraw}
                       onClick={handleApproveDraftDraw}
-                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+                      className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
+                      <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>
-                        {isApprovingDraw ? "Publishing..." : "Approve & Add to Fixtures"}
+                        {isApprovingDraw ? "Publishing..." : `Approve All (${draftDraw.matches.length})`}
                       </span>
                     </button>
                   </div>
@@ -2951,12 +3034,11 @@ export default function AdminPage() {
                         <th className="py-2.5 px-3">Matchup (Editable)</th>
                         <th className="py-2.5 px-3">Venue</th>
                         <th className="py-2.5 px-3">Scheduled Time</th>
-                        <th className="py-2.5 px-3 text-right">Status</th>
+                        <th className="py-2.5 px-3 text-right">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {draftDraw.matches.map((dm) => {
-                        const isBye = Boolean(dm.match_state?.bracket?.isBye);
                         const localDateVal = (() => {
                           try {
                             const d = new Date(dm.scheduled_at);
@@ -2967,8 +3049,9 @@ export default function AdminPage() {
                             return "";
                           }
                         })();
+                        const isApprovingThis = approvingMatchId === dm.id;
                         return (
-                          <tr key={dm.id} className={isBye ? "bg-indigo-50/30" : ""}>
+                          <tr key={dm.id} className="hover:bg-amber-50/20">
                             <td className="py-2.5 px-3">
                               <select
                                 value={dm.stage_label}
@@ -2994,7 +3077,6 @@ export default function AdminPage() {
                                   className="px-1.5 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0] font-bold text-xs"
                                 >
                                   <option value="TBD">TBD</option>
-                                  <option value="BYE">BYE</option>
                                   {AITM_DEPARTMENTS.map((d) => (
                                     <option key={d.code} value={d.code}>
                                       {d.code}
@@ -3017,7 +3099,6 @@ export default function AdminPage() {
                                   className="px-1.5 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0] font-bold text-xs"
                                 >
                                   <option value="TBD">TBD</option>
-                                  <option value="BYE">BYE</option>
                                   {AITM_DEPARTMENTS.map((d) => (
                                     <option key={d.code} value={d.code}>
                                       {d.code}
@@ -3054,15 +3135,15 @@ export default function AdminPage() {
                               />
                             </td>
                             <td className="py-2.5 px-3 text-right">
-                              {isBye ? (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                  BYE → Advances
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                                  Scheduled
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                disabled={isApprovingThis || isApprovingDraw}
+                                onClick={() => handleApproveSingleDraftMatch(dm.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>{isApprovingThis ? "Saving..." : "Approve & Schedule"}</span>
+                              </button>
                             </td>
                           </tr>
                         );
@@ -3125,6 +3206,71 @@ export default function AdminPage() {
                 )}
               </div>
             </div>
+
+            {(() => {
+              if (fixturesSportFilter === "ALL" || fixturesGenderFilter === "all") return null;
+              const targetSp = sportsList.find(
+                (s) => s.name.toLowerCase() === fixturesSportFilter.toLowerCase()
+              );
+              const spId = targetSp
+                ? targetSp.id
+                : `sport-${fixturesSportFilter.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+              const scopedMatches = fixturesList.filter(
+                (f) =>
+                  (f.sport_id
+                    ? f.sport_id === spId
+                    : f.sport_name.toLowerCase() === fixturesSportFilter.toLowerCase()) &&
+                  f.bracket_gender === fixturesGenderFilter
+              );
+              if (scopedMatches.length === 0) return null;
+              const unlockCheck = buildNextStageMatches({
+                existingMatches: scopedMatches.map((m) => ({
+                  id: m.id,
+                  stage_label: m.stage_label,
+                  team_a_id: m.team_a_id,
+                  team_b_id: m.team_b_id,
+                  team_a_code: m.team_a_code,
+                  team_b_code: m.team_b_code,
+                  winner_id: m.winner_id,
+                  status: m.status,
+                  is_locked: m.is_locked,
+                  match_state: m.match_state,
+                })),
+                sportId: spId,
+                sportName: fixturesSportFilter,
+                bracketGender: fixturesGenderFilter,
+                venue: drawVenue,
+                scheduledAtIso: new Date().toISOString(),
+                totalOvers: drawTotalOvers,
+              });
+              if (!unlockCheck.ready) return null;
+              return (
+                <div className="mx-5 mt-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs">
+                    <div className="font-extrabold text-emerald-950 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{unlockCheck.stageTitle}</span>
+                    </div>
+                    <div className="text-emerald-800 mt-0.5">
+                      All prerequisite matches for {fixturesSportFilter} ({fixturesGenderFilter.toUpperCase()}) are completed &amp; locked.
+                      {unlockCheck.bronzeTeam
+                        ? ` 3rd Place Bronze (5 pts): ${unlockCheck.bronzeTeam.code}.`
+                        : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUnlockNextStage(fixturesSportFilter, fixturesGenderFilter)
+                    }
+                    className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs shrink-0"
+                  >
+                    <Swords className="w-3.5 h-3.5" />
+                    <span>Unlock Next Stage in Draft</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm">
@@ -3254,10 +3400,9 @@ export default function AdminPage() {
                                 value={f.team_a_code}
                                 onChange={(e) => handleUpdateMatchSlot(f.id, "A", e.target.value)}
                                 className="px-1.5 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-extrabold text-[#0F172A] cursor-pointer"
-                                title="Edit Team A slot or assign BYE"
+                                title="Edit Team A slot"
                               >
                                 <option value="TBD">TBD</option>
-                                <option value="BYE">BYE</option>
                                 {AITM_DEPARTMENTS.map((d) => (
                                   <option key={d.code} value={d.code}>
                                     {d.code}
@@ -3276,10 +3421,9 @@ export default function AdminPage() {
                                 value={f.team_b_code}
                                 onChange={(e) => handleUpdateMatchSlot(f.id, "B", e.target.value)}
                                 className="px-1.5 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-extrabold text-[#0F172A] cursor-pointer"
-                                title="Edit Team B slot or assign BYE"
+                                title="Edit Team B slot"
                               >
                                 <option value="TBD">TBD</option>
-                                <option value="BYE">BYE</option>
                                 {AITM_DEPARTMENTS.map((d) => (
                                   <option key={d.code} value={d.code}>
                                     {d.code}
@@ -3293,13 +3437,6 @@ export default function AdminPage() {
                                 <span>
                                   {f.team_a_code} vs {f.team_b_code}
                                 </span>
-                                {(f.match_state?.bracket?.isBye ||
-                                  f.team_a_score === "BYE" ||
-                                  f.team_b_score === "BYE") && (
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-bold uppercase">
-                                    BYE
-                                  </span>
-                                )}
                                 {(f.match_state?.bracket?.isWalkover ||
                                   f.team_a_score === "W/O" ||
                                   f.team_b_score === "W/O") && (
