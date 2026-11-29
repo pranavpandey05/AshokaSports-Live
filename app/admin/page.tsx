@@ -62,6 +62,7 @@ export interface OfficialRoleItem {
   created_at: string;
   approved_by?: string;
   approved_at?: string;
+  notes?: string | null;
 }
 
 interface AdminMatchItem {
@@ -148,6 +149,21 @@ export default function AdminPage() {
   const [hasAuthSession, setHasAuthSession] = useState<boolean | null>(null);
   const [officialsList, setOfficialsList] = useState<OfficialRoleItem[]>([]);
   const [isLoadingOfficials, setIsLoadingOfficials] = useState<boolean>(true);
+  // Tracks which official rows have their credentials (notes/access key) revealed
+  const [revealedCredIds, setRevealedCredIds] = useState<Set<string>>(new Set());
+  // Initial Password / Access PIN inputs for pending requests (keyed by row id)
+  const [pendingNotesById, setPendingNotesById] = useState<Record<string, string>>({});
+  // Inline credential hint editing state for approved officials
+  const [editingCredId, setEditingCredId] = useState<string | null>(null);
+  const [editingCredValue, setEditingCredValue] = useState<string>("");
+  const [isSavingCredId, setIsSavingCredId] = useState<string | null>(null);
+  // Direct Role Assignment form state (Super Admin)
+  const [newOfficialName, setNewOfficialName] = useState<string>("");
+  const [newOfficialEmail, setNewOfficialEmail] = useState<string>("");
+  const [newOfficialRole, setNewOfficialRole] = useState<"admin" | "scorer">("scorer");
+  const [newOfficialDept, setNewOfficialDept] = useState<string>(AITM_DEPARTMENTS[0]?.code || "CSE");
+  const [newOfficialNotes, setNewOfficialNotes] = useState<string>("");
+  const [isAssigningOfficial, setIsAssigningOfficial] = useState<boolean>(false);
 
   // Canonical DB lookup maps for departments & sports
   const [deptIdByCode, setDeptIdByCode] = useState<Record<string, string>>(() => {
@@ -355,6 +371,7 @@ export default function AdminPage() {
                 : "Recent",
               approved_by: d.approved_by,
               approved_at: d.approved_at,
+              notes: d.notes ?? null,
             }));
             setOfficialsList(mapped);
           } else {
@@ -631,6 +648,9 @@ export default function AdminPage() {
       return;
     }
 
+    const pendingNote = pendingNotesById[targetId]?.trim();
+    const shouldSaveNote = currentUserRole === "super_admin" && Boolean(pendingNote);
+
     setOfficialsList((prev) =>
       prev.map((o) =>
         o.id === targetId
@@ -639,6 +659,7 @@ export default function AdminPage() {
               approval_status: "approved",
               approved_by: currentUserName,
               approved_at: new Date().toLocaleString(),
+              ...(shouldSaveNote ? { notes: pendingNote } : {}),
             }
           : o
       )
@@ -649,13 +670,25 @@ export default function AdminPage() {
       process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
     if (hasSupabaseUrl && navigator.onLine) {
+      const updatePayload: Record<string, any> = {
+        approval_status: "approved",
+        approved_at: new Date().toISOString(),
+      };
+      if (shouldSaveNote) {
+        updatePayload.notes = pendingNote;
+      }
       await (supabase as any)
         .from("user_roles")
-        .update({
-          approval_status: "approved",
-          approved_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq("id", targetId);
+    }
+
+    if (pendingNotesById[targetId] !== undefined) {
+      setPendingNotesById((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
     }
 
     addAuditLog(
@@ -739,6 +772,146 @@ export default function AdminPage() {
     );
     setNotification(`Access revoked for ${official.full_name}.`);
     setTimeout(() => setNotification(null), 4000);
+  };
+
+  // Super Admin: Save / update credential hint (user_roles.notes) for an existing Admin or Scorer
+  const handleUpdateOfficialNotes = async (official: OfficialRoleItem, newNotes: string) => {
+    if (currentUserRole !== "super_admin") {
+      alert("Unauthorized: Only the Super Admin can manage credential hints.");
+      return;
+    }
+
+    const trimmed = newNotes.trim();
+    const persistedValue = trimmed.length > 0 ? trimmed : null;
+    setIsSavingCredId(official.id);
+
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    try {
+      if (hasSupabaseUrl && navigator.onLine) {
+        const { error } = await (supabase as any)
+          .from("user_roles")
+          .update({ notes: persistedValue })
+          .eq("id", official.id);
+
+        if (error) {
+          setErrorNotification(`Could not save credential hint: ${error.message}`);
+          return;
+        }
+      }
+
+      setOfficialsList((prev) =>
+        prev.map((o) =>
+          o.id === official.id ? { ...o, notes: persistedValue } : o
+        )
+      );
+      setEditingCredId(null);
+      setEditingCredValue("");
+      addAuditLog(
+        "UPDATE_CREDENTIAL_NOTES",
+        "user_roles",
+        `Updated credential hint for ${official.full_name} (${official.role.toUpperCase()})`
+      );
+      setNotification(`Saved credential hint for ${official.full_name}.`);
+      setTimeout(() => setNotification(null), 3500);
+    } finally {
+      setIsSavingCredId(null);
+    }
+  };
+
+  // Super Admin: Directly assign / provision an Admin or Scorer with Initial Password / Access PIN
+  const handleDirectAssignOfficial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (currentUserRole !== "super_admin") {
+      alert("Unauthorized: Only the Super Admin can directly assign official roles.");
+      return;
+    }
+
+    const trimmedEmail = newOfficialEmail.trim().toLowerCase();
+    const trimmedName = newOfficialName.trim() || trimmedEmail.split("@")[0] || "Official";
+    const trimmedNotes = newOfficialNotes.trim() || null;
+
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setErrorNotification("Please enter a valid official email address.");
+      return;
+    }
+
+    setIsAssigningOfficial(true);
+    setErrorNotification(null);
+
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    const nowIso = new Date().toISOString();
+    const deptId = deptIdByCode[newOfficialDept.toUpperCase()] || newOfficialDept;
+
+    try {
+      if (hasSupabaseUrl && navigator.onLine) {
+        const { data, error } = await (supabase as any)
+          .from("user_roles")
+          .insert({
+            full_name: trimmedName,
+            email: trimmedEmail,
+            role: newOfficialRole,
+            department_id: deptId,
+            approval_status: "approved",
+            approved_at: nowIso,
+            notes: trimmedNotes,
+          })
+          .select()
+          .single();
+
+        if (error) {
+          setErrorNotification(`Failed to assign role: ${error.message}`);
+          return;
+        }
+
+        const inserted: OfficialRoleItem = {
+          id: data.id,
+          user_id: data.user_id,
+          full_name: data.full_name || trimmedName,
+          email: data.email || trimmedEmail,
+          role: data.role as "super_admin" | "admin" | "scorer",
+          approval_status: "approved",
+          department_id: data.department_id || newOfficialDept,
+          created_at: "Just now",
+          approved_by: currentUserName,
+          approved_at: nowIso,
+          notes: data.notes ?? trimmedNotes,
+        };
+        setOfficialsList((prev) => [inserted, ...prev]);
+      } else {
+        const localItem: OfficialRoleItem = {
+          id: `local-${Date.now()}`,
+          full_name: trimmedName,
+          email: trimmedEmail,
+          role: newOfficialRole,
+          approval_status: "approved",
+          department_id: newOfficialDept,
+          created_at: "Just now",
+          approved_by: currentUserName,
+          approved_at: nowIso,
+          notes: trimmedNotes,
+        };
+        setOfficialsList((prev) => [localItem, ...prev]);
+      }
+
+      addAuditLog(
+        "ASSIGN_ROLE",
+        "user_roles",
+        `Assigned ${newOfficialRole.toUpperCase()} role to ${trimmedEmail} (${newOfficialDept})`
+      );
+      setNewOfficialName("");
+      setNewOfficialEmail("");
+      setNewOfficialNotes("");
+      setNotification(`Assigned ${newOfficialRole.toUpperCase()} role for ${trimmedName}.`);
+      setTimeout(() => setNotification(null), 4000);
+    } finally {
+      setIsAssigningOfficial(false);
+    }
   };
 
   // Create fixture handler (persists directly to Supabase public.matches)
@@ -2981,6 +3154,18 @@ export default function AdminPage() {
                       ) {
                         return false;
                       }
+                      // Hide pure-TBD future bracket rounds that have no teams yet assigned
+                      // (they will become visible once propagateMatchProgression fills a slot)
+                      const bracket = (f.match_state as any)?.bracket;
+                      if (
+                        bracket?.roundIndex != null &&
+                        bracket.roundIndex > 0 &&
+                        f.team_a_id == null &&
+                        f.team_b_id == null &&
+                        f.status === "scheduled"
+                      ) {
+                        return false;
+                      }
                       return true;
                     });
                     if (isLoadingFixtures) {
@@ -3816,6 +4001,101 @@ export default function AdminPage() {
             </div>
           </div>
 
+          {/* SECTION 0: DIRECT ROLE ASSIGNMENT (SUPER ADMIN ONLY) */}
+          {currentUserRole === "super_admin" && (
+            <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+              <div className="p-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-[#1E3A8A]" />
+                    <h3 className="font-extrabold text-base text-[#0F172A]">
+                      Assign Official Role & Credential Hint
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#475569] mt-0.5">
+                    Directly provision an approved Admin or Scorer entry and store an Initial Password / Access PIN in{" "}
+                    <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">user_roles.notes</code>.
+                  </p>
+                </div>
+              </div>
+              <form onSubmit={handleDirectAssignOfficial} className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    value={newOfficialName}
+                    onChange={(e) => setNewOfficialName(e.target.value)}
+                    placeholder="e.g. Rahul Verma"
+                    className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-xs font-medium text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
+                    Official Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newOfficialEmail}
+                    onChange={(e) => setNewOfficialEmail(e.target.value)}
+                    placeholder="official@ashoka.edu.in"
+                    className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-xs font-mono text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
+                    Role & Dept
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={newOfficialRole}
+                      onChange={(e) => setNewOfficialRole(e.target.value as "admin" | "scorer")}
+                      className="w-1/2 px-2 py-2 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                    >
+                      <option value="scorer">Scorer</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                    <select
+                      value={newOfficialDept}
+                      onChange={(e) => setNewOfficialDept(e.target.value)}
+                      className="w-1/2 px-2 py-2 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                    >
+                      {AITM_DEPARTMENTS.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {d.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
+                    Initial Password / Access PIN (Saved to Notes)
+                  </label>
+                  <input
+                    type="text"
+                    value={newOfficialNotes}
+                    onChange={(e) => setNewOfficialNotes(e.target.value)}
+                    placeholder="e.g. AITM@2026"
+                    className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1] text-xs font-mono text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                  />
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={isAssigningOfficial}
+                    className="w-full py-2 px-3 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-60 text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isAssigningOfficial ? "Saving..." : "Assign Role"}</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
           {/* SECTION 1: PENDING ROLE ACCESS REQUESTS */}
           <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
             <div className="p-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -3864,6 +4144,9 @@ export default function AdminPage() {
                       <th className="py-3 px-3">Department</th>
                       <th className="py-3 px-3">Requested Role</th>
                       <th className="py-3 px-3">Submitted At</th>
+                      {currentUserRole === "super_admin" && (
+                        <th className="py-3 px-3">Initial Password / Access PIN (Saved to Notes)</th>
+                      )}
                       <th className="py-3 px-4 text-right">Approval Action</th>
                     </tr>
                   </thead>
@@ -3900,6 +4183,22 @@ export default function AdminPage() {
                           <td className="py-3.5 px-3 text-xs text-slate-500 font-mono">
                             {req.created_at}
                           </td>
+                          {currentUserRole === "super_admin" && (
+                            <td className="py-3.5 px-3">
+                              <input
+                                type="text"
+                                value={pendingNotesById[req.id] ?? req.notes ?? ""}
+                                onChange={(e) =>
+                                  setPendingNotesById((prev) => ({
+                                    ...prev,
+                                    [req.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Optional PIN / Password hint"
+                                className="w-40 px-2 py-1 rounded border border-[#CBD5E1] text-xs font-mono text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                              />
+                            </td>
+                          )}
                           <td className="py-3.5 px-4 text-right">
                             {canApprove ? (
                               <div className="flex items-center justify-end gap-1.5">
@@ -3975,6 +4274,9 @@ export default function AdminPage() {
                       <th className="py-3 px-3">Department</th>
                       <th className="py-3 px-3">Role Tier</th>
                       <th className="py-3 px-3">Status</th>
+                      {currentUserRole === "super_admin" && (
+                        <th className="py-3 px-3">Credentials</th>
+                      )}
                       <th className="py-3 px-4 text-right">Access Governance</th>
                     </tr>
                   </thead>
@@ -4023,6 +4325,121 @@ export default function AdminPage() {
                               Active
                             </span>
                           </td>
+                          {/* Credentials column — only Super Admin can see this */}
+                          {currentUserRole === "super_admin" && (
+                            <td className="py-3.5 px-3">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {/* Email copy */}
+                                <button
+                                  type="button"
+                                  title="Copy email"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(off.email).catch(() => {});
+                                    setNotification(`Copied email: ${off.email}`);
+                                    setTimeout(() => setNotification(null), 2500);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-mono border border-slate-200 transition-colors"
+                                >
+                                  <span className="truncate max-w-[100px]">{off.email.split("@")[0]}</span>
+                                  <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                                </button>
+                                {/* Access key / notes — view, copy, or inline-edit */}
+                                {editingCredId === off.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      value={editingCredValue}
+                                      onChange={(e) => setEditingCredValue(e.target.value)}
+                                      placeholder="PIN / Password hint"
+                                      className="w-28 px-1.5 py-0.5 rounded border border-blue-400 text-[11px] font-mono text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#1E3A8A]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={isSavingCredId === off.id}
+                                      onClick={() => handleUpdateOfficialNotes(off, editingCredValue)}
+                                      title="Save credential hint"
+                                      className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[10px] font-bold transition-colors"
+                                    >
+                                      {isSavingCredId === off.id ? "..." : "Save"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingCredId(null);
+                                        setEditingCredValue("");
+                                      }}
+                                      title="Cancel"
+                                      className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold transition-colors"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-1">
+                                    {off.notes ? (
+                                      <>
+                                        {revealedCredIds.has(off.id) ? (
+                                          <span className="font-mono text-[10px] bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-amber-900 max-w-[90px] truncate">
+                                            {off.notes}
+                                          </span>
+                                        ) : (
+                                          <span className="font-mono text-[10px] text-slate-400 tracking-widest">••••••</span>
+                                        )}
+                                        <button
+                                          type="button"
+                                          title={revealedCredIds.has(off.id) ? "Hide access key" : "Show access key"}
+                                          onClick={() =>
+                                            setRevealedCredIds((prev) => {
+                                              const next = new Set(prev);
+                                              if (next.has(off.id)) next.delete(off.id);
+                                              else next.add(off.id);
+                                              return next;
+                                            })
+                                          }
+                                          className="text-slate-500 hover:text-slate-800 transition-colors"
+                                        >
+                                          {revealedCredIds.has(off.id) ? (
+                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19M1 1l22 22"/></svg>
+                                          ) : (
+                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                          )}
+                                        </button>
+                                        {revealedCredIds.has(off.id) && (
+                                          <button
+                                            type="button"
+                                            title="Copy access key"
+                                            onClick={() => {
+                                              navigator.clipboard?.writeText(off.notes!).catch(() => {});
+                                              setNotification("Copied access key.");
+                                              setTimeout(() => setNotification(null), 2500);
+                                            }}
+                                            className="text-slate-400 hover:text-slate-700 transition-colors"
+                                          >
+                                            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                                          </button>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-400 italic">No PIN set</span>
+                                    )}
+                                    {(off.role === "admin" || off.role === "scorer") && (
+                                      <button
+                                        type="button"
+                                        title="Edit credential hint (notes)"
+                                        onClick={() => {
+                                          setEditingCredId(off.id);
+                                          setEditingCredValue(off.notes || "");
+                                        }}
+                                        className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-[#1E3A8A] hover:bg-blue-50 transition-colors"
+                                      >
+                                        <Edit className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          )}
                           <td className="py-3.5 px-4 text-right">
                             {isSuperAdmin ? (
                               <span className="text-[11px] font-semibold text-slate-400 italic">
@@ -4035,7 +4452,7 @@ export default function AdminPage() {
                                 className="py-1 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors flex items-center gap-1 ml-auto"
                               >
                                 <UserX className="w-3.5 h-3.5" />
-                                <span>Revoke Access</span>
+                                <span>Dismiss</span>
                               </button>
                             ) : (
                               <span className="text-[11px] font-semibold text-slate-400">

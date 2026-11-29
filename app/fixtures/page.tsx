@@ -373,6 +373,18 @@ export default function FixturesPage() {
     if (deptFilter !== "all") {
       if (item.team_a_code !== deptFilter && item.team_b_code !== deptFilter) return false;
     }
+    // Hide pure-TBD future bracket rounds: future rounds (roundIndex > 0) with no
+    // teams assigned yet — they become visible once a winner is propagated into them
+    const bracket = (item as any).match_state?.bracket;
+    if (
+      bracket?.roundIndex != null &&
+      bracket.roundIndex > 0 &&
+      (item as any).team_a_id == null &&
+      (item as any).team_b_id == null &&
+      item.status === "scheduled"
+    ) {
+      return false;
+    }
     return true;
   });
 
