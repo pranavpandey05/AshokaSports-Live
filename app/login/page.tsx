@@ -113,7 +113,7 @@ export default function LoginPage() {
       if (roleRows.approval_status === "rejected") {
         await supabase.auth.signOut();
         setErrorMsg(
-          `Your access request for role "${roleRows.role.toUpperCase()}" was REJECTED by college administration. Contact the SAC Convenor if this is an error.`
+          `Your access request for role "${roleRows.role.toUpperCase()}" was REJECTED by college administration. Contact the Super Admin if this is an error.`
         );
         setIsLoading(false);
         return;

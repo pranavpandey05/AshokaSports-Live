@@ -110,7 +110,7 @@ export default function AdminPage() {
 
   // Auth & 3-Tier Approval State
   const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "admin">("super_admin");
-  const [currentUserName, setCurrentUserName] = useState<string>("Mr. Pankaj Kr. Srivastava (SAC Convenor)");
+  const [currentUserName, setCurrentUserName] = useState<string>("Super Admin");
   const [isAuthorized, setIsAuthorized] = useState<boolean>(true);
   const [hasAuthSession, setHasAuthSession] = useState<boolean | null>(null);
   const [officialsList, setOfficialsList] = useState<OfficialRoleItem[]>([]);
@@ -143,6 +143,7 @@ export default function AdminPage() {
   const [fixTeamA, setFixTeamA] = useState("CSE");
   const [fixTeamB, setFixTeamB] = useState("ME");
   const [fixStage, setFixStage] = useState<string>(KNOCKOUT_STAGES[0]);
+  const [fixAthleticsRound, setFixAthleticsRound] = useState<string>("Final (Medal Event)");
   const [fixVenue, setFixVenue] = useState("Main Campus Ground, Pitch #1");
   const [fixDateTime, setFixDateTime] = useState<string>(() => getDefaultLocalDateTime());
   const [fixInitialStatus, setFixInitialStatus] = useState<"scheduled" | "live">("scheduled");
@@ -540,13 +541,13 @@ export default function AdminPage() {
       localStorage.setItem(
         "ashoka_auth_name",
         newRole === "super_admin"
-          ? "Mr. Pankaj Kr. Srivastava (SAC Convenor)"
+          ? "Super Admin"
           : "Prof. Arvind Kumar (CSE Coordinator)"
       );
     }
     setCurrentUserName(
       newRole === "super_admin"
-        ? "Mr. Pankaj Kr. Srivastava (SAC Convenor)"
+        ? "Super Admin"
         : "Prof. Arvind Kumar (CSE Coordinator)"
     );
     showSuccess(`Switched demo view to: ${newRole.toUpperCase()}`);
@@ -589,7 +590,7 @@ export default function AdminPage() {
   // Handle Approve Role (Super Admin can approve Admin/Scorer; Admin can approve Scorer only)
   const handleApproveRole = async (targetId: string, targetRole: string) => {
     if (targetRole === "admin" && currentUserRole !== "super_admin") {
-      alert("Unauthorized: Only the Super Admin (SAC Convenor) can ratify Admin roles.");
+      alert("Unauthorized: Only the Super Admin can ratify Admin roles.");
       return;
     }
 
@@ -632,7 +633,7 @@ export default function AdminPage() {
   // Handle Reject Role
   const handleRejectRole = async (targetId: string, targetRole: string) => {
     if (targetRole === "admin" && currentUserRole !== "super_admin") {
-      alert("Unauthorized: Only the Super Admin (SAC Convenor) can reject Admin roles.");
+      alert("Unauthorized: Only the Super Admin can reject Admin roles.");
       return;
     }
 
@@ -706,7 +707,15 @@ export default function AdminPage() {
   // Create fixture handler (persists directly to Supabase public.matches)
   const handleCreateFixture = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (fixTeamA === fixTeamB) {
+    const targetSport = sportsList.find(
+      (s) => s.name.toLowerCase() === fixSportName.toLowerCase() || s.id === fixSportName
+    );
+    const isAthleticsEvent =
+      targetSport?.format_type === "podium_heat" ||
+      targetSport?.category_group === "track" ||
+      targetSport?.category_group === "field";
+
+    if (!isAthleticsEvent && fixTeamA === fixTeamB) {
       showError("Team A and Team B must be different departments!");
       return;
     }
@@ -748,24 +757,30 @@ export default function AdminPage() {
 
       const sportKey = normalizeSportKey(fixSportName);
       const safeOvers = Math.max(1, Math.min(100, Math.round(Number(fixTotalOvers) || 10)));
-      const initialStatePayload =
-        sportKey === "cricket"
-          ? createInitialCricketState(safeOvers, "A")
-          : sportKey === "kabaddi"
-          ? createInitialKabaddiState(0, 0)
-          : {};
+      const initialStatePayload = isAthleticsEvent
+        ? {
+            eventType: "athletics",
+            scoringUnit: targetSport?.scoring_unit || "seconds",
+          }
+        : sportKey === "cricket"
+        ? createInitialCricketState(safeOvers, "A")
+        : sportKey === "kabaddi"
+        ? createInitialKabaddiState(0, 0)
+        : {};
 
       const baseInsertPayload: Record<string, any> = {
         sport_id: resolvedSportId,
         bracket_gender: fixBracketGender,
-        stage_label: fixStage.trim() || "Round 1 (Knockout)",
-        team_a_id: teamAId,
-        team_b_id: teamBId,
+        stage_label: isAthleticsEvent
+          ? fixAthleticsRound
+          : fixStage.trim() || "Round 1 (Knockout)",
+        team_a_id: isAthleticsEvent ? null : teamAId,
+        team_b_id: isAthleticsEvent ? null : teamBId,
         venue: fixVenue.trim() || "Main Campus Ground",
         scheduled_at: parsedDate.toISOString(),
         status: fixInitialStatus,
-        team_a_score: sportKey === "cricket" ? "0/0" : "0",
-        team_b_score: sportKey === "cricket" ? "0/0" : "0",
+        team_a_score: isAthleticsEvent ? "—" : sportKey === "cricket" ? "0/0" : "0",
+        team_b_score: isAthleticsEvent ? "—" : sportKey === "cricket" ? "0/0" : "0",
         is_locked: false,
       };
 
@@ -835,11 +850,14 @@ export default function AdminPage() {
       if (insertedMatch) {
         const createdItem: AdminMatchItem = {
           id: insertedMatch.id,
+          sport_id: resolvedSportId,
           sport_name: insertedMatch.sport?.name || fixSportName,
           bracket_gender: insertedMatch.bracket_gender,
-          stage_label: insertedMatch.stage_label || fixStage,
-          team_a_code: insertedMatch.team_a?.short_code || fixTeamA,
-          team_b_code: insertedMatch.team_b?.short_code || fixTeamB,
+          stage_label: insertedMatch.stage_label || (isAthleticsEvent ? fixAthleticsRound : fixStage),
+          team_a_id: isAthleticsEvent ? null : teamAId,
+          team_b_id: isAthleticsEvent ? null : teamBId,
+          team_a_code: isAthleticsEvent ? "ATHLETICS" : insertedMatch.team_a?.short_code || fixTeamA,
+          team_b_code: isAthleticsEvent ? "HEAT/FINAL" : insertedMatch.team_b?.short_code || fixTeamB,
           venue: insertedMatch.venue || fixVenue,
           scheduled_at: insertedMatch.scheduled_at
             ? new Date(insertedMatch.scheduled_at).toLocaleDateString() +
@@ -851,7 +869,7 @@ export default function AdminPage() {
             : fixDateTime,
           status: insertedMatch.status,
           is_locked: !!insertedMatch.is_locked,
-          total_overs: insertedMatch.total_overs ?? insertedMatch.match_state?.totalOvers ?? (sportKey === "cricket" ? safeOvers : null),
+          total_overs: insertedMatch.total_overs ?? insertedMatch.match_state?.totalOvers ?? (!isAthleticsEvent && sportKey === "cricket" ? safeOvers : null),
           match_state: insertedMatch.match_state || initialStatePayload,
         };
 
@@ -863,11 +881,15 @@ export default function AdminPage() {
         await addAuditLog(
           "INSERT",
           "matches",
-          `Created ${fixInitialStatus.toUpperCase()} fixture: ${fixSportName}${sportKey === "cricket" ? ` (${safeOvers} overs)` : ""} (${fixBracketGender}) ${fixTeamA} vs ${fixTeamB}`,
+          isAthleticsEvent
+            ? `Scheduled Athletics event: ${fixSportName} (${fixBracketGender}, ${fixAthleticsRound})`
+            : `Created ${fixInitialStatus.toUpperCase()} fixture: ${fixSportName}${sportKey === "cricket" ? ` (${safeOvers} overs)` : ""} (${fixBracketGender}) ${fixTeamA} vs ${fixTeamB}`,
           insertedMatch.id
         );
         showSuccess(
-          `Fixture saved to Supabase & published (${fixInitialStatus.toUpperCase()}): ${fixTeamA} vs ${fixTeamB} (${fixSportName})!`
+          isAthleticsEvent
+            ? `Athletics event saved (${fixAthleticsRound}): ${fixSportName} (${fixBracketGender.toUpperCase()})!`
+            : `Fixture saved to Supabase & published (${fixInitialStatus.toUpperCase()}): ${fixTeamA} vs ${fixTeamB} (${fixSportName})!`
         );
       }
     } catch (err: any) {
@@ -1669,9 +1691,20 @@ export default function AdminPage() {
     isSportEnabledForBracket(sp, fixBracketGender)
   );
 
+  const selectedFixSport =
+    sportsList.find(
+      (sp) => sp.name.toLowerCase() === fixSportName.toLowerCase() || sp.id === fixSportName
+    ) || null;
+  const isAthleticsFixSport =
+    selectedFixSport?.format_type === "podium_heat" ||
+    selectedFixSport?.category_group === "track" ||
+    selectedFixSport?.category_group === "field";
+
   const drawBracketSports = sportsList.filter(
     (sp) =>
       sp.format_type !== "podium_heat" &&
+      sp.category_group !== "track" &&
+      sp.category_group !== "field" &&
       isSportEnabledForBracket(sp, drawBracketGender)
   );
 
@@ -1791,7 +1824,7 @@ export default function AdminPage() {
             Administrative Clearance Required
           </h2>
           <p className="text-xs text-[#475569] leading-relaxed">
-            The Admin Console is restricted to approved Department Sports Coordinators (Admins) and the SAC Convenor (Super Admin).
+            The Admin Console is restricted to approved Department Sports Coordinators (Admins) and the Super Admin.
           </p>
           <div className="pt-2 flex flex-col gap-2">
             <Link
@@ -1806,11 +1839,11 @@ export default function AdminPage() {
                   localStorage.setItem("ashoka_auth_role", "super_admin");
                   localStorage.setItem(
                     "ashoka_auth_name",
-                    "Mr. Pankaj Kr. Srivastava (SAC Convenor)"
+                    "Super Admin"
                   );
                 }
                 setCurrentUserRole("super_admin");
-                setCurrentUserName("Mr. Pankaj Kr. Srivastava (SAC Convenor)");
+                setCurrentUserName("Super Admin");
                 setIsAuthorized(true);
               }}
               className="w-full py-2.5 px-4 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold hover:bg-amber-100 transition-colors"
@@ -1867,7 +1900,7 @@ export default function AdminPage() {
             >
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               {currentUserRole === "super_admin"
-                ? "SUPER ADMIN (SAC Convenor)"
+                ? "SUPER ADMIN"
                 : "ADMIN (Department Coordinator)"}
             </span>
           </div>
@@ -2044,54 +2077,104 @@ export default function AdminPage() {
                 </select>
               </div>
 
-              <div>
-                <label className="block font-bold text-[#0F172A] mb-1">Team A:</label>
-                <select
-                  value={fixTeamA}
-                  onChange={(e) => setFixTeamA(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
-                >
-                  {AITM_DEPARTMENTS.map((d) => (
-                    <option key={d.code} value={d.code}>
-                      {d.code} — {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {isAthleticsFixSport ? (
+                <>
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Athletics Round / Heat:</label>
+                    <select
+                      value={fixAthleticsRound}
+                      onChange={(e) => setFixAthleticsRound(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                    >
+                      <option value="Heat 1">Heat 1</option>
+                      <option value="Heat 2">Heat 2</option>
+                      <option value="Semifinal Heat">Semifinal Heat</option>
+                      <option value="Final (Medal Event)">Final (Medal Event)</option>
+                    </select>
+                  </div>
 
-              <div>
-                <label className="block font-bold text-[#0F172A] mb-1">Team B:</label>
-                <select
-                  value={fixTeamB}
-                  onChange={(e) => setFixTeamB(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
-                >
-                  {AITM_DEPARTMENTS.map((d) => (
-                    <option key={d.code} value={d.code}>
-                      {d.code} — {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div className="sm:col-span-2 lg:col-span-1 flex items-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPodiumSport(fixSportName);
+                        setPodiumGender(fixBracketGender);
+                        setActiveTab("podium");
+                      }}
+                      className="w-full h-9 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold transition-colors flex items-center justify-center gap-1.5"
+                    >
+                      <Award className="w-3.5 h-3.5 shrink-0" />
+                      <span>Record Podium (1st/2nd/3rd)</span>
+                    </button>
+                  </div>
 
-              <div>
-                <label className="block font-bold text-[#0F172A] mb-1">Knockout Stage / Round:</label>
-                <select
-                  value={fixStage}
-                  onChange={(e) => setFixStage(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
-                >
-                  {KNOCKOUT_STAGES.map((stage) => (
-                    <option key={stage} value={stage}>
-                      {stage === "3rd Position Match"
-                        ? "3rd Position Match (Bronze • 5 pts)"
-                        : stage === "Final"
-                        ? "Final (Gold 10 / Silver 8 pts)"
-                        : stage}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div className="sm:col-span-2 lg:col-span-4 p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                      <Award className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>
+                        Athletics Event Format • Scoring Unit:{" "}
+                        <span className="font-mono uppercase">
+                          {selectedFixSport?.scoring_unit || "time/distance"}
+                        </span>
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-amber-900">
+                      1st Gold = 10 pts • 2nd Silver = 8 pts • 3rd Bronze = 5 pts
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Team A:</label>
+                    <select
+                      value={fixTeamA}
+                      onChange={(e) => setFixTeamA(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                    >
+                      {AITM_DEPARTMENTS.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {d.code} — {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Team B:</label>
+                    <select
+                      value={fixTeamB}
+                      onChange={(e) => setFixTeamB(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                    >
+                      {AITM_DEPARTMENTS.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {d.code} — {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Knockout Stage / Round:</label>
+                    <select
+                      value={fixStage}
+                      onChange={(e) => setFixStage(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
+                    >
+                      {KNOCKOUT_STAGES.map((stage) => (
+                        <option key={stage} value={stage}>
+                          {stage === "3rd Position Match"
+                            ? "3rd Position Match (Bronze • 5 pts)"
+                            : stage === "Final"
+                            ? "Final (Gold 10 / Silver 8 pts)"
+                            : stage}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="block font-bold text-[#0F172A] mb-1">Campus Venue:</label>
@@ -2415,7 +2498,19 @@ export default function AdminPage() {
                       </td>
                     </tr>
                   ) : (
-                    fixturesList.map((f) => (
+                    fixturesList.map((f) => {
+                      const rowSportMeta = sportsList.find(
+                        (s) =>
+                          s.id === f.sport_id ||
+                          s.name.toLowerCase() === f.sport_name.toLowerCase()
+                      );
+                      const isAthleticsRow =
+                        rowSportMeta?.format_type === "podium_heat" ||
+                        rowSportMeta?.category_group === "track" ||
+                        rowSportMeta?.category_group === "field" ||
+                        f.match_state?.eventType === "athletics";
+
+                      return (
                       <tr key={f.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3.5 px-4 font-bold text-[#0F172A]">
                           <div>
@@ -2424,7 +2519,7 @@ export default function AdminPage() {
                               ({f.bracket_gender.toUpperCase()})
                             </span>
                           </div>
-                          {normalizeSportKey(f.sport_name) === "cricket" && (
+                          {!isAthleticsRow && normalizeSportKey(f.sport_name) === "cricket" && (
                             <div className="mt-1 flex items-center gap-1 text-[10px] text-[#1E3A8A] font-mono">
                               <span>Overs:</span>
                               <input
@@ -2445,7 +2540,17 @@ export default function AdminPage() {
                           )}
                         </td>
                         <td className="py-3.5 px-4 font-extrabold">
-                          {f.status === "scheduled" ? (
+                          {isAthleticsRow ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-extrabold uppercase">
+                                <Award className="w-3 h-3 text-amber-600" />
+                                Athletics Event
+                              </span>
+                              <div className="text-[10px] font-medium text-slate-500">
+                                Gold 10 • Silver 8 • Bronze 5 pts
+                              </div>
+                            </div>
+                          ) : f.status === "scheduled" ? (
                             <div className="flex flex-wrap items-center gap-1.5">
                               <select
                                 value={f.team_a_code}
@@ -2520,19 +2625,33 @@ export default function AdminPage() {
                             className={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
                               f.stage_label === "3rd Position Match"
                                 ? "bg-amber-50 text-amber-800 border-amber-300"
-                                : f.stage_label === "Final"
+                                : f.stage_label === "Final" || f.stage_label === "Final (Medal Event)"
                                 ? "bg-[#EFF6FF] text-[#1E3A8A] border-blue-200 font-bold"
                                 : "bg-[#F8FAFC] text-slate-700 border-[#E2E8F0]"
                             }`}
                           >
-                            {!KNOCKOUT_STAGES.includes(f.stage_label as any) && (
-                              <option value={f.stage_label}>{f.stage_label}</option>
+                            {isAthleticsRow ? (
+                              <>
+                                {!["Heat 1", "Heat 2", "Semifinal Heat", "Final (Medal Event)"].includes(
+                                  f.stage_label
+                                ) && <option value={f.stage_label}>{f.stage_label}</option>}
+                                <option value="Heat 1">Heat 1</option>
+                                <option value="Heat 2">Heat 2</option>
+                                <option value="Semifinal Heat">Semifinal Heat</option>
+                                <option value="Final (Medal Event)">Final (Medal Event)</option>
+                              </>
+                            ) : (
+                              <>
+                                {!KNOCKOUT_STAGES.includes(f.stage_label as any) && (
+                                  <option value={f.stage_label}>{f.stage_label}</option>
+                                )}
+                                {KNOCKOUT_STAGES.map((stage) => (
+                                  <option key={stage} value={stage}>
+                                    {stage}
+                                  </option>
+                                ))}
+                              </>
                             )}
-                            {KNOCKOUT_STAGES.map((stage) => (
-                              <option key={stage} value={stage}>
-                                {stage}
-                              </option>
-                            ))}
                           </select>
                         </td>
                         <td className="py-3.5 px-3 text-xs text-slate-600">{f.venue}</td>
@@ -2561,6 +2680,22 @@ export default function AdminPage() {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                            {isAthleticsRow ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPodiumSport(f.sport_name);
+                                  setPodiumGender(f.bracket_gender);
+                                  setActiveTab("podium");
+                                }}
+                                className="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition-colors inline-flex items-center gap-1"
+                                title="Record 1st / 2nd / 3rd Podium Finish"
+                              >
+                                <Award className="w-3 h-3" />
+                                <span>Podium</span>
+                              </button>
+                            ) : (
+                              <>
                             {f.status !== "completed" &&
                               (f.team_a_code !== "TBD" || f.team_b_code !== "TBD") && (
                                 walkoverPickerMatchId === f.id ? (
@@ -2614,6 +2749,8 @@ export default function AdminPage() {
                                 <span>XI / (c)</span>
                               </button>
                             )}
+                              </>
+                            )}
                             {f.is_locked ? (
                               <button
                                 onClick={() => toggleMatchLock(f.id)}
@@ -2645,7 +2782,8 @@ export default function AdminPage() {
                           </div>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -3295,7 +3433,7 @@ export default function AdminPage() {
                 </h3>
               </div>
               <p className="text-xs text-[#475569] mt-0.5">
-                All ratified Sports Council convenors, branch coordinators, and volunteer scorers.
+                All ratified Super Admins, branch coordinators, and volunteer scorers.
               </p>
             </div>
 
@@ -3311,7 +3449,7 @@ export default function AdminPage() {
                 </div>
                 <h4 className="text-sm font-bold text-[#0F172A]">No Active Officials Recorded</h4>
                 <p className="text-xs text-[#475569] max-w-md mx-auto">
-                  Ratified Sports Council convenors, department coordinators, and volunteer scorers will appear here once approved from the queue or registered in Supabase.
+                  Ratified Super Admins, department coordinators, and volunteer scorers will appear here once approved from the queue or registered in Supabase.
                 </p>
               </div>
             ) : (
@@ -3375,7 +3513,7 @@ export default function AdminPage() {
                           <td className="py-3.5 px-4 text-right">
                             {isSuperAdmin ? (
                               <span className="text-[11px] font-semibold text-slate-400 italic">
-                                Root SAC Convenor
+                                Super Admin
                               </span>
                             ) : canRevoke ? (
                               <button
