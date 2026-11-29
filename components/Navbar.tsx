@@ -32,23 +32,67 @@ export function Navbar() {
 
   // Sync auth role from local storage and supabase session
   useEffect(() => {
+    let isMounted = true;
     if (typeof window !== "undefined") {
       setAuthRole(localStorage.getItem("ashoka_auth_role"));
     }
 
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    async function syncSupabaseRole() {
+      if (!hasSupabaseUrl) return;
+      try {
+        const { data } = await supabase.auth.getSession();
+        const sessionUser = data?.session?.user || null;
+        if (!sessionUser) {
+          if (isMounted && typeof window !== "undefined" && !localStorage.getItem("ashoka_auth_role")) {
+            setAuthRole(null);
+          }
+          return;
+        }
+        const emailFilter = sessionUser.email
+          ? `user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`
+          : `user_id.eq.${sessionUser.id}`;
+        const { data: roleRow } = await (supabase as any)
+          .from("user_roles")
+          .select("role, approval_status")
+          .or(emailFilter)
+          .eq("approval_status", "approved")
+          .maybeSingle();
+
+        if (isMounted && roleRow?.role) {
+          setAuthRole(roleRow.role);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("ashoka_auth_role", roleRow.role);
+          }
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+
+    syncSupabaseRole();
+
     try {
       const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
         if (!session) {
-          if (typeof window !== "undefined" && !localStorage.getItem("ashoka_auth_role")) {
+          if (isMounted && typeof window !== "undefined" && !localStorage.getItem("ashoka_auth_role")) {
             setAuthRole(null);
           }
+        } else {
+          syncSupabaseRole();
         }
       });
       return () => {
+        isMounted = false;
         authListener?.subscription?.unsubscribe();
       };
     } catch {
-      // Ignore if supabase client unconfigured
+      return () => {
+        isMounted = false;
+      };
     }
   }, [pathname]);
 
@@ -142,7 +186,7 @@ export function Navbar() {
               {/* Official Controls / Login */}
               {authRole ? (
                 <div className="flex items-center gap-1.5">
-                  {authRole === "scorer" ? (
+                  {(authRole === "scorer" || authRole === "super_admin") && (
                     <Link
                       href="/scorer"
                       className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
@@ -152,9 +196,10 @@ export function Navbar() {
                       }`}
                     >
                       <Radio className="w-3.5 h-3.5 animate-pulse" />
-                      Scorer Console
+                      {authRole === "super_admin" ? "Scorer Panel" : "Scorer Console"}
                     </Link>
-                  ) : (
+                  )}
+                  {authRole !== "scorer" && (
                     <Link
                       href="/admin"
                       className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
@@ -317,18 +362,30 @@ export function Navbar() {
               </div>
 
               {/* Mobile Quick Official Portal / Login Icon (< md) */}
-              <div className="lg:hidden shrink-0">
+              <div className="lg:hidden shrink-0 flex items-center gap-1.5">
                 {authRole ? (
-                  <Link
-                    href={authRole === "scorer" ? "/scorer" : "/admin"}
-                    className="h-9 px-2 rounded-lg bg-[#1E3A8A]/10 border border-[#1E3A8A]/20 text-[#1E3A8A] text-xs font-bold flex items-center gap-1 shadow-2xs"
-                    title={authRole === "scorer" ? "Scorer Console" : "Admin Panel"}
-                  >
-                    <Shield className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                    <span className="text-[11px] font-bold">
-                      {authRole === "scorer" ? "Scorer" : "Admin"}
-                    </span>
-                  </Link>
+                  <>
+                    {(authRole === "scorer" || authRole === "super_admin") && (
+                      <Link
+                        href="/scorer"
+                        className="h-9 px-2 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/20 text-[#DC2626] text-xs font-bold flex items-center gap-1 shadow-2xs"
+                        title="Scorer Panel"
+                      >
+                        <Radio className="w-3.5 h-3.5 text-[#DC2626]" />
+                        <span className="text-[11px] font-bold">Scorer</span>
+                      </Link>
+                    )}
+                    {authRole !== "scorer" && (
+                      <Link
+                        href="/admin"
+                        className="h-9 px-2 rounded-lg bg-[#1E3A8A]/10 border border-[#1E3A8A]/20 text-[#1E3A8A] text-xs font-bold flex items-center gap-1 shadow-2xs"
+                        title="Admin Panel"
+                      >
+                        <Shield className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                        <span className="text-[11px] font-bold">Admin</span>
+                      </Link>
+                    )}
+                  </>
                 ) : (
                   <Link
                     href="/login"

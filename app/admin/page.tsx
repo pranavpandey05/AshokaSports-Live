@@ -1847,7 +1847,17 @@ export default function AdminPage() {
         </div>
 
         <div className="flex flex-col sm:items-end gap-2 shrink-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {currentUserRole === "super_admin" && (
+              <Link
+                href="/scorer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-[#DC2626] hover:bg-[#DC2626]/90 text-white shadow-xs transition-colors"
+                title="Open Live Scorer Panel with full Super Admin access"
+              >
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                <span>Scorer Panel</span>
+              </Link>
+            )}
             <span
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide border shadow-2xs ${
                 currentUserRole === "super_admin"

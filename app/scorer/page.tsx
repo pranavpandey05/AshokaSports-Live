@@ -115,28 +115,62 @@ export default function ScorerPage() {
   const [authRole, setAuthRole] = useState<string | null>("scorer");
   const [isAuthorized, setIsAuthorized] = useState<boolean>(true);
 
+  const isSuperAdmin = authRole === "super_admin";
   const activeMatch = matches.find((m) => m.id === selectedMatchId) || matches[0] || null;
 
   // Verify auth role & monitor network online/offline state
   useEffect(() => {
+    let isMounted = true;
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
     if (typeof window !== "undefined") {
       const storedRole = localStorage.getItem("ashoka_auth_role");
       if (storedRole && ["scorer", "admin", "super_admin"].includes(storedRole)) {
         setAuthRole(storedRole);
         setIsAuthorized(true);
-      } else {
-        const hasSupabaseUrl =
-          process.env.NEXT_PUBLIC_SUPABASE_URL &&
-          process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
-        if (hasSupabaseUrl) {
-          supabase.auth.getUser().then(({ data }) => {
-            if (!data?.user) {
-              setIsAuthorized(false);
-            }
-          });
-        }
       }
     }
+
+    async function verifySupabaseScorerRole() {
+      if (!hasSupabaseUrl) return;
+      try {
+        const { data } = await supabase.auth.getSession();
+        const sessionUser = data?.session?.user || null;
+        if (!sessionUser) {
+          const storedRole =
+            typeof window !== "undefined" ? localStorage.getItem("ashoka_auth_role") : null;
+          if (isMounted && (!storedRole || !["scorer", "admin", "super_admin"].includes(storedRole))) {
+            setIsAuthorized(false);
+          }
+          return;
+        }
+
+        const emailFilter = sessionUser.email
+          ? `user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`
+          : `user_id.eq.${sessionUser.id}`;
+
+        const { data: roleRow } = await (supabase as any)
+          .from("user_roles")
+          .select("role, approval_status")
+          .or(emailFilter)
+          .eq("approval_status", "approved")
+          .maybeSingle();
+
+        if (isMounted && roleRow && ["scorer", "admin", "super_admin"].includes(roleRow.role)) {
+          setAuthRole(roleRow.role);
+          setIsAuthorized(true);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("ashoka_auth_role", roleRow.role);
+          }
+        }
+      } catch {
+        // Keep existing local state on transient network failure
+      }
+    }
+
+    verifySupabaseScorerRole();
 
     function updateOnlineStatus() {
       setIsOnline(navigator.onLine);
@@ -707,6 +741,11 @@ export default function ScorerPage() {
             <h1 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">
               Ground Volunteer Live Scoring Console
             </h1>
+            {isSuperAdmin && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-100 text-amber-900 border border-amber-300">
+                Super Admin Full Access
+              </span>
+            )}
           </div>
           <p className="text-xs text-[#475569] mt-0.5">
             AITM Sports Meet 2026–27 • Official Court & Pitch Scoring Terminal
@@ -772,18 +811,21 @@ export default function ScorerPage() {
           {/* Active Match Selector */}
           <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 shadow-xs space-y-3">
         <label className="block text-xs font-bold uppercase tracking-wider text-[#475569]">
-          Select Active / Unlocked Match to Score ({matches.filter((m) => !m.is_locked).length} Active):
+          {isSuperAdmin
+            ? `All Matches Across All Sports & Brackets (${matches.length} Total — Super Admin Full Access):`
+            : `Select Active / Unlocked Match to Score (${matches.filter((m) => !m.is_locked).length} Active):`}
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {matches.map((m) => {
             const isSelected = m.id === selectedMatchId;
+            const isBlocked = m.is_locked && !isSuperAdmin;
             return (
               <button
                 key={m.id}
                 onClick={() => setSelectedMatchId(m.id)}
-                disabled={m.is_locked}
+                disabled={isBlocked}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
-                  m.is_locked
+                  isBlocked
                     ? "bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed"
                     : isSelected
                     ? "bg-blue-50/70 border-[#1E3A8A] ring-2 ring-[#1E3A8A]/20 shadow-xs"
@@ -830,7 +872,7 @@ export default function ScorerPage() {
           </div>
 
           {/* Complete & Lock Match Button */}
-          {!activeMatch.is_locked && (
+          {(!activeMatch.is_locked || isSuperAdmin) && (
             <button
               onClick={() => {
                 setLockWinnerCode(activeMatch.team_a_code);
@@ -839,7 +881,7 @@ export default function ScorerPage() {
               className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-[#DC2626]/90 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 self-start sm:self-center"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span>Complete & Lock Match</span>
+              <span>{activeMatch.is_locked ? "Update Result & Re-Lock" : "Complete & Lock Match"}</span>
             </button>
           )}
         </div>
@@ -864,7 +906,7 @@ export default function ScorerPage() {
                   teamBName={activeMatch.team_b_name}
                   teamBColor={activeMatch.team_b_color}
                   state={cricketState}
-                  isLocked={activeMatch.is_locked}
+                  isLocked={activeMatch.is_locked && !isSuperAdmin}
                   onChangeState={handleCricketStateChange}
                 />
 
@@ -906,7 +948,7 @@ export default function ScorerPage() {
                 teamBColor={activeMatch.team_b_color}
                 matchStatus={activeMatch.status}
                 state={kabaddiState}
-                isLocked={activeMatch.is_locked}
+                isLocked={activeMatch.is_locked && !isSuperAdmin}
                 onChangeState={handleKabaddiStateChange}
                 onChangeStatus={handleMatchStatusChange}
               />
