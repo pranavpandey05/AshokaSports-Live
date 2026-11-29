@@ -142,13 +142,14 @@ function getDefaultLocalDateTime(): string {
 }
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<"fixtures" | "add_sport" | "podium" | "approvals" | "audit">("fixtures");
+  const [activeTab, setActiveTab] = useState<"fixtures" | "players" | "add_sport" | "podium" | "approvals" | "audit">("fixtures");
   const [notification, setNotification] = useState<string | null>(null);
   const [errorNotification, setErrorNotification] = useState<string | null>(null);
 
   // Auth & 3-Tier Approval State
   const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "admin">("super_admin");
   const [currentUserName, setCurrentUserName] = useState<string>("Super Admin");
+  const [userDepartment, setUserDepartment] = useState<string>("CSE");
   const [isAuthorized, setIsAuthorized] = useState<boolean>(true);
   const [hasAuthSession, setHasAuthSession] = useState<boolean | null>(null);
   const [officialsList, setOfficialsList] = useState<OfficialRoleItem[]>([]);
@@ -168,6 +169,34 @@ export default function AdminPage() {
   const [newOfficialDept, setNewOfficialDept] = useState<string>(AITM_DEPARTMENTS[0]?.code || "CSE");
   const [newOfficialNotes, setNewOfficialNotes] = useState<string>("");
   const [isAssigningOfficial, setIsAssigningOfficial] = useState<boolean>(false);
+
+  // Department Match Players state (scoped strictly to userDepartment for Departmental Admins)
+  const [playerMgrSuperDept, setPlayerMgrSuperDept] = useState<string>(AITM_DEPARTMENTS[0]?.code || "CSE");
+  const [playerMgrMatchId, setPlayerMgrMatchId] = useState<string>("");
+  const [deptPlayersList, setDeptPlayersList] = useState<Array<{
+    id: string;
+    full_name: string;
+    roll_no: string;
+    academic_year: string;
+    gender: string;
+    jersey_no?: number | null;
+    default_role?: string | null;
+  }>>([]);
+  const [matchLineupRows, setMatchLineupRows] = useState<Array<{
+    id: string;
+    player_id: string;
+    full_name: string;
+    roll_no: string;
+    position?: string | null;
+    is_captain: boolean;
+  }>>([]);
+  const [isLoadingMatchPlayers, setIsLoadingMatchPlayers] = useState<boolean>(false);
+  const [isSavingPlayer, setIsSavingPlayer] = useState<boolean>(false);
+  const [newPlayerName, setNewPlayerName] = useState<string>("");
+  const [newPlayerRollNo, setNewPlayerRollNo] = useState<string>("");
+  const [newPlayerYear, setNewPlayerYear] = useState<string>("2nd Year");
+  const [newPlayerPosition, setNewPlayerPosition] = useState<string>("");
+  const [newPlayerIsCaptain, setNewPlayerIsCaptain] = useState<boolean>(false);
 
   // Canonical DB lookup maps for departments & sports
   const [deptIdByCode, setDeptIdByCode] = useState<Record<string, string>>(() => {
@@ -281,9 +310,18 @@ export default function AdminPage() {
     if (typeof window !== "undefined") {
       const storedRole = localStorage.getItem("ashoka_auth_role");
       const storedName = localStorage.getItem("ashoka_auth_name");
+      const storedDept = localStorage.getItem("ashoka_auth_dept");
       if (storedRole === "super_admin" || storedRole === "admin") {
         setCurrentUserRole(storedRole as "super_admin" | "admin");
         if (storedName) setCurrentUserName(storedName);
+        if (storedDept) {
+          const matched = AITM_DEPARTMENTS.find(
+            (d) =>
+              d.code.toUpperCase() === storedDept.toUpperCase() ||
+              `dept-${d.code.toLowerCase().replace(/\./g, "")}` === storedDept.toLowerCase()
+          );
+          if (matched) setUserDepartment(matched.code);
+        }
         setIsAuthorized(true);
       } else if (storedRole === "scorer") {
         setIsAuthorized(false);
@@ -303,7 +341,7 @@ export default function AdminPage() {
         if (sessionUser) {
           const { data: roleRow } = await (supabase as any)
             .from("user_roles")
-            .select("role, approval_status, full_name")
+            .select("role, approval_status, full_name, department_id")
             .or(`user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`)
             .eq("approval_status", "approved")
             .maybeSingle();
@@ -312,6 +350,20 @@ export default function AdminPage() {
             if (roleRow.role === "super_admin" || roleRow.role === "admin") {
               setCurrentUserRole(roleRow.role);
               if (roleRow.full_name) setCurrentUserName(roleRow.full_name);
+              if (roleRow.department_id) {
+                const matched = AITM_DEPARTMENTS.find(
+                  (d) =>
+                    d.code.toUpperCase() === String(roleRow.department_id).toUpperCase() ||
+                    `dept-${d.code.toLowerCase().replace(/\./g, "")}` ===
+                      String(roleRow.department_id).toLowerCase()
+                );
+                if (matched) {
+                  setUserDepartment(matched.code);
+                  if (typeof window !== "undefined") {
+                    localStorage.setItem("ashoka_auth_dept", matched.code);
+                  }
+                }
+              }
               setIsAuthorized(true);
             } else if (roleRow.role === "scorer") {
               setIsAuthorized(false);
@@ -592,21 +644,13 @@ export default function AdminPage() {
   // Quick switch role in Demo mode
   const handleSwitchRole = (newRole: "super_admin" | "admin") => {
     setCurrentUserRole(newRole);
+    const label = newRole === "super_admin" ? "Super Admin" : "Department Admin";
     if (typeof window !== "undefined") {
       localStorage.setItem("ashoka_auth_role", newRole);
-      localStorage.setItem(
-        "ashoka_auth_name",
-        newRole === "super_admin"
-          ? "Super Admin"
-          : "Prof. Arvind Kumar (CSE Coordinator)"
-      );
+      localStorage.setItem("ashoka_auth_name", label);
     }
-    setCurrentUserName(
-      newRole === "super_admin"
-        ? "Super Admin"
-        : "Prof. Arvind Kumar (CSE Coordinator)"
-    );
-    showSuccess(`Switched demo view to: ${newRole.toUpperCase()}`);
+    setCurrentUserName(label);
+    showSuccess(`Switched demo view to: ${label}`);
   };
 
   const addAuditLog = async (
@@ -2329,6 +2373,273 @@ export default function AdminPage() {
     setBronzeMark("");
   };
 
+  // Strictly scope Department Match Players to `userDepartment` for Departmental Admins
+  const activePlayerDeptCode =
+    currentUserRole === "admin" ? userDepartment : playerMgrSuperDept;
+
+  const deptScopedMatches = fixturesList.filter(
+    (f) =>
+      f.team_a_code === activePlayerDeptCode ||
+      f.team_b_code === activePlayerDeptCode
+  );
+
+  // Auto-select first match for the active department when switching to Players tab or department
+  useEffect(() => {
+    if (activeTab !== "players") return;
+    if (
+      deptScopedMatches.length > 0 &&
+      !deptScopedMatches.some((m) => m.id === playerMgrMatchId)
+    ) {
+      setPlayerMgrMatchId(deptScopedMatches[0].id);
+    } else if (deptScopedMatches.length === 0 && playerMgrMatchId) {
+      setPlayerMgrMatchId("");
+    }
+  }, [activeTab, activePlayerDeptCode, fixturesList.length]);
+
+  // Load department roster + selected match lineup when in Players tab
+  useEffect(() => {
+    if (activeTab !== "players") return;
+    const activeDeptId =
+      deptIdByCode[activePlayerDeptCode.toUpperCase()] ||
+      `dept-${activePlayerDeptCode.toLowerCase().replace(/\./g, "")}`;
+
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+    if (!hasSupabaseUrl || !navigator.onLine) return;
+
+    let cancelled = false;
+    async function loadDeptPlayersAndLineup() {
+      setIsLoadingMatchPlayers(true);
+      try {
+        const { data: playersData } = await (supabase as any)
+          .from("players")
+          .select("id, full_name, roll_no, academic_year, gender, jersey_no, default_role")
+          .eq("department_id", activeDeptId)
+          .order("full_name", { ascending: true });
+
+        if (!cancelled && playersData) {
+          setDeptPlayersList(playersData);
+        }
+
+        if (playerMgrMatchId) {
+          const { data: lineupData } = await (supabase as any)
+            .from("match_lineups")
+            .select("id, player_id, position, is_captain, player:players(full_name, roll_no)")
+            .eq("match_id", playerMgrMatchId)
+            .eq("department_id", activeDeptId);
+
+          if (!cancelled && lineupData) {
+            setMatchLineupRows(
+              lineupData.map((row: any) => ({
+                id: row.id,
+                player_id: row.player_id,
+                full_name: row.player?.full_name || "Player",
+                roll_no: row.player?.roll_no || "—",
+                position: row.position || null,
+                is_captain: !!row.is_captain,
+              }))
+            );
+          }
+        } else if (!cancelled) {
+          setMatchLineupRows([]);
+        }
+      } finally {
+        if (!cancelled) setIsLoadingMatchPlayers(false);
+      }
+    }
+
+    loadDeptPlayersAndLineup();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, activePlayerDeptCode, playerMgrMatchId, deptIdByCode]);
+
+  const handleAddPlayerToMatchLineup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!playerMgrMatchId) {
+      showError("Please select one of your department's matches first.");
+      return;
+    }
+    const trimmedName = newPlayerName.trim();
+    const trimmedRoll = newPlayerRollNo.trim().toUpperCase();
+    if (!trimmedName || !trimmedRoll) {
+      showError("Player name and roll number are required.");
+      return;
+    }
+
+    const selectedMatch = deptScopedMatches.find((m) => m.id === playerMgrMatchId);
+    if (!selectedMatch) {
+      showError("Unauthorized: You can only manage players for your own department's matches.");
+      return;
+    }
+
+    const activeDeptId =
+      deptIdByCode[activePlayerDeptCode.toUpperCase()] ||
+      `dept-${activePlayerDeptCode.toLowerCase().replace(/\./g, "")}`;
+
+    setIsSavingPlayer(true);
+    setErrorNotification(null);
+
+    try {
+      // 1. Check if player with this roll_no already exists
+      const { data: existingPlayer } = await (supabase as any)
+        .from("players")
+        .select("id, department_id, full_name, roll_no, academic_year, gender, default_role")
+        .eq("roll_no", trimmedRoll)
+        .maybeSingle();
+
+      if (existingPlayer && existingPlayer.department_id !== activeDeptId) {
+        showError(`Roll number ${trimmedRoll} belongs to another department.`);
+        return;
+      }
+
+      let playerId = existingPlayer?.id as string | undefined;
+
+      if (!playerId) {
+        const { data: createdPlayer, error: createErr } = await (supabase as any)
+          .from("players")
+          .insert({
+            full_name: trimmedName,
+            roll_no: trimmedRoll,
+            department_id: activeDeptId,
+            academic_year: newPlayerYear,
+            gender: selectedMatch.bracket_gender,
+            default_role: newPlayerPosition.trim() || null,
+          })
+          .select()
+          .single();
+
+        if (createErr) {
+          showError(`Failed to register player: ${createErr.message}`);
+          return;
+        }
+        playerId = createdPlayer.id;
+        setDeptPlayersList((prev) =>
+          [...prev, createdPlayer].sort((a, b) => a.full_name.localeCompare(b.full_name))
+        );
+      }
+
+      // 2. Assign player to match_lineups
+      const { data: lineupRow, error: lineupErr } = await (supabase as any)
+        .from("match_lineups")
+        .upsert(
+          {
+            match_id: playerMgrMatchId,
+            player_id: playerId,
+            department_id: activeDeptId,
+            is_starting: true,
+            is_captain: newPlayerIsCaptain,
+            position: newPlayerPosition.trim() || null,
+          },
+          { onConflict: "match_id,player_id" }
+        )
+        .select()
+        .single();
+
+      if (lineupErr) {
+        showError(`Failed to add player to match lineup: ${lineupErr.message}`);
+        return;
+      }
+
+      setMatchLineupRows((prev) => {
+        const filtered = prev.filter((r) => r.player_id !== playerId);
+        return [
+          ...filtered,
+          {
+            id: lineupRow.id,
+            player_id: playerId!,
+            full_name: existingPlayer?.full_name || trimmedName,
+            roll_no: trimmedRoll,
+            position: newPlayerPosition.trim() || null,
+            is_captain: newPlayerIsCaptain,
+          },
+        ];
+      });
+
+      await addAuditLog(
+        "INSERT",
+        "match_lineups",
+        `Added ${trimmedName} (${trimmedRoll}) to ${activePlayerDeptCode} lineup for ${selectedMatch.sport_name}`,
+        playerMgrMatchId
+      );
+
+      setNewPlayerName("");
+      setNewPlayerRollNo("");
+      setNewPlayerPosition("");
+      setNewPlayerIsCaptain(false);
+      showSuccess(`Added ${trimmedName} (${trimmedRoll}) to ${activePlayerDeptCode} match lineup.`);
+    } finally {
+      setIsSavingPlayer(false);
+    }
+  };
+
+  const handleQuickAddExistingPlayer = async (player: {
+    id: string;
+    full_name: string;
+    roll_no: string;
+    default_role?: string | null;
+  }) => {
+    if (!playerMgrMatchId) return;
+    const activeDeptId =
+      deptIdByCode[activePlayerDeptCode.toUpperCase()] ||
+      `dept-${activePlayerDeptCode.toLowerCase().replace(/\./g, "")}`;
+
+    const { data: lineupRow, error } = await (supabase as any)
+      .from("match_lineups")
+      .upsert(
+        {
+          match_id: playerMgrMatchId,
+          player_id: player.id,
+          department_id: activeDeptId,
+          is_starting: true,
+          is_captain: false,
+          position: player.default_role || null,
+        },
+        { onConflict: "match_id,player_id" }
+      )
+      .select()
+      .single();
+
+    if (error) {
+      showError(`Failed to add player: ${error.message}`);
+      return;
+    }
+
+    setMatchLineupRows((prev) => [
+      ...prev.filter((r) => r.player_id !== player.id),
+      {
+        id: lineupRow.id,
+        player_id: player.id,
+        full_name: player.full_name,
+        roll_no: player.roll_no,
+        position: player.default_role || null,
+        is_captain: false,
+      },
+    ]);
+    showSuccess(`Added ${player.full_name} to match lineup.`);
+  };
+
+  const handleRemovePlayerFromLineup = async (lineupId: string) => {
+    const activeDeptId =
+      deptIdByCode[activePlayerDeptCode.toUpperCase()] ||
+      `dept-${activePlayerDeptCode.toLowerCase().replace(/\./g, "")}`;
+
+    const { error } = await (supabase as any)
+      .from("match_lineups")
+      .delete()
+      .eq("id", lineupId)
+      .eq("department_id", activeDeptId);
+
+    if (error) {
+      showError(`Failed to remove player: ${error.message}`);
+      return;
+    }
+
+    setMatchLineupRows((prev) => prev.filter((r) => r.id !== lineupId));
+    showSuccess("Removed player from match lineup.");
+  };
+
   const pendingRequests = officialsList.filter((o) => o.approval_status === "pending");
   const pendingAdminCount = pendingRequests.filter((o) => o.role === "admin").length;
   const pendingScorerCount = pendingRequests.filter((o) => o.role === "scorer").length;
@@ -2502,6 +2813,21 @@ export default function AdminPage() {
         >
           <Calendar className="w-4 h-4" />
           <span>Manage Fixtures & Timing</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("players")}
+          className={`py-3 px-4 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-2 ${
+            activeTab === "players"
+              ? "border-[#1E3A8A] text-[#1E3A8A]"
+              : "border-transparent text-[#475569] hover:text-[#0F172A]"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Department Match Players</span>
+          <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-50 text-[#1E3A8A] border border-blue-200">
+            {activePlayerDeptCode}
+          </span>
         </button>
 
         <button
@@ -3623,6 +3949,262 @@ export default function AdminPage() {
                 </tbody>
               </table>
             </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB: DEPARTMENT MATCH PLAYERS (Strictly scoped to userDepartment for Departmental Admins) */}
+      {activeTab === "players" && (
+        <div className="space-y-6">
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#1E3A8A]" />
+                  <h2 className="text-base font-extrabold text-[#0F172A]">
+                    Department Match Players — {activePlayerDeptCode}
+                  </h2>
+                </div>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  {currentUserRole === "admin"
+                    ? `Scoped strictly to your assigned department (${userDepartment}). Add and manage players for ${userDepartment} matches.`
+                    : "Select a department and match to manage its player lineup."}
+                </p>
+              </div>
+
+              {currentUserRole === "super_admin" ? (
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-[#475569]">Department:</label>
+                  <select
+                    value={playerMgrSuperDept}
+                    onChange={(e) => setPlayerMgrSuperDept(e.target.value)}
+                    className="h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-bold text-[#0F172A]"
+                  >
+                    {AITM_DEPARTMENTS.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.code} — {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <span className="px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-extrabold text-[#1E3A8A]">
+                  Locked to {userDepartment}
+                </span>
+              )}
+            </div>
+
+            {/* Match Selector (Only matches involving activePlayerDeptCode) */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-[#0F172A]">
+                Select {activePlayerDeptCode} Match:
+              </label>
+              {deptScopedMatches.length === 0 ? (
+                <div className="p-4 rounded-xl bg-slate-50 border border-[#E2E8F0] text-xs text-slate-600">
+                  No scheduled or active matches found for <strong>{activePlayerDeptCode}</strong>.
+                </div>
+              ) : (
+                <select
+                  value={playerMgrMatchId}
+                  onChange={(e) => setPlayerMgrMatchId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-bold text-[#0F172A]"
+                >
+                  {deptScopedMatches.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.sport_name} ({m.bracket_gender === "boys" ? "Boys" : "Girls"}) • {m.team_a_code} vs {m.team_b_code} • {m.stage_label} [{m.status.toUpperCase()}]
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {playerMgrMatchId && (
+              <>
+                {/* Add Player & Assign to Match Lineup Form */}
+                <form
+                  onSubmit={handleAddPlayerToMatchLineup}
+                  className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end text-xs"
+                >
+                  <div className="lg:col-span-2">
+                    <label className="block font-bold text-[#0F172A] mb-1">
+                      Player Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newPlayerName}
+                      onChange={(e) => setNewPlayerName(e.target.value)}
+                      placeholder="e.g. Aman Verma"
+                      className="w-full h-9 px-3 rounded-lg bg-white border border-[#CBD5E1] font-medium text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">
+                      Roll Number *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newPlayerRollNo}
+                      onChange={(e) => setNewPlayerRollNo(e.target.value)}
+                      placeholder={`e.g. 2026${activePlayerDeptCode.replace(/\./g, "")}014`}
+                      className="w-full h-9 px-3 rounded-lg bg-white border border-[#CBD5E1] font-mono uppercase text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">
+                      Year
+                    </label>
+                    <select
+                      value={newPlayerYear}
+                      onChange={(e) => setNewPlayerYear(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg bg-white border border-[#CBD5E1] font-semibold text-[#0F172A]"
+                    >
+                      <option value="1st Year">1st Year</option>
+                      <option value="2nd Year">2nd Year</option>
+                      <option value="3rd Year">3rd Year</option>
+                      <option value="4th Year">4th Year</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">
+                      Role / Position
+                    </label>
+                    <input
+                      type="text"
+                      value={newPlayerPosition}
+                      onChange={(e) => setNewPlayerPosition(e.target.value)}
+                      placeholder="e.g. Opener / Raider"
+                      className="w-full h-9 px-3 rounded-lg bg-white border border-[#CBD5E1] text-[#0F172A]"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newPlayerIsCaptain}
+                        onChange={(e) => setNewPlayerIsCaptain(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      <span>Captain (c)</span>
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={isSavingPlayer}
+                      className="w-full h-9 px-3 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 text-white font-bold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isSavingPlayer ? "Adding..." : "Add to Lineup"}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Current Match Lineup */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#475569]">
+                      {activePlayerDeptCode} Match Lineup ({matchLineupRows.length})
+                    </h3>
+                  </div>
+
+                  {isLoadingMatchPlayers ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      Loading {activePlayerDeptCode} lineup...
+                    </div>
+                  ) : matchLineupRows.length === 0 ? (
+                    <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-500">
+                      No players added to this match lineup yet. Use the form above or quick-add from your {activePlayerDeptCode} roster below.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[10px] font-bold uppercase tracking-wider text-[#475569]">
+                            <th className="py-2.5 px-4">Player Name</th>
+                            <th className="py-2.5 px-3">Roll Number</th>
+                            <th className="py-2.5 px-3">Role / Position</th>
+                            <th className="py-2.5 px-4 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0]">
+                          {matchLineupRows.map((row) => (
+                            <tr key={row.id} className="hover:bg-slate-50/60">
+                              <td className="py-2.5 px-4 font-bold text-[#0F172A]">
+                                {row.full_name}
+                                {row.is_captain && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold">
+                                    (c)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-slate-600">
+                                {row.roll_no}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600">
+                                {row.position || "—"}
+                              </td>
+                              <td className="py-2.5 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePlayerFromLineup(row.id)}
+                                  className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Remove</span>
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Existing Department Roster Quick-Add */}
+                {deptPlayersList.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#475569]">
+                      Existing {activePlayerDeptCode} Roster ({deptPlayersList.length}) — Quick Add to Match
+                    </h3>
+                    <div className="flex flex-wrap gap-2">
+                      {deptPlayersList.map((p) => {
+                        const alreadyInLineup = matchLineupRows.some(
+                          (r) => r.player_id === p.id
+                        );
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={alreadyInLineup}
+                            onClick={() => handleQuickAddExistingPlayer(p)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                              alreadyInLineup
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 opacity-75 cursor-default"
+                                : "bg-white hover:bg-blue-50 text-[#0F172A] border-[#E2E8F0]"
+                            }`}
+                          >
+                            {alreadyInLineup ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Plus className="w-3 h-3 text-[#1E3A8A]" />
+                            )}
+                            <span>{p.full_name}</span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {p.roll_no}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </section>
         </div>
       )}

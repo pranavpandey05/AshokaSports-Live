@@ -124,6 +124,7 @@ export default function LoginPage() {
         localStorage.setItem("ashoka_auth_role", roleRows.role);
         localStorage.setItem("ashoka_auth_user", authData.user.email || email);
         localStorage.setItem("ashoka_auth_name", roleRows.full_name || "");
+        localStorage.setItem("ashoka_auth_dept", roleRows.department_id || "");
       }
 
       if (roleRows.role === "scorer") {
@@ -171,6 +172,21 @@ export default function LoginPage() {
         throw new Error("Database service is not configured. Please check connection settings.");
       }
 
+      // Resolve canonical department_id from departments table (fallback to dept-<code>)
+      let resolvedDeptId = `dept-${reqDept.toLowerCase().replace(/\./g, "")}`;
+      try {
+        const { data: deptRow } = await (supabase as any)
+          .from("departments")
+          .select("id")
+          .eq("short_code", reqDept)
+          .maybeSingle();
+        if (deptRow?.id) {
+          resolvedDeptId = deptRow.id;
+        }
+      } catch {
+        // Use fallback resolvedDeptId
+      }
+
       // 1. Create auth user in Supabase
       const { data: authData, error: signUpError } = await supabase.auth.signUp({
         email,
@@ -178,7 +194,8 @@ export default function LoginPage() {
         options: {
           data: {
             full_name: fullName,
-            department_id: reqDept,
+            department_id: resolvedDeptId,
+            department_code: reqDept,
           },
         },
       });
@@ -195,7 +212,7 @@ export default function LoginPage() {
           full_name: fullName,
           role: reqRole,
           approval_status: "pending",
-          department_id: reqDept,
+          department_id: resolvedDeptId,
           assigned_by: "Self Registered",
         });
 
@@ -378,7 +395,7 @@ export default function LoginPage() {
                     required
                     value={reqFullName}
                     onChange={(e) => setReqFullName(e.target.value)}
-                    placeholder="e.g. Prof. Arvind Kumar / Volunteer Name"
+                    placeholder="e.g. Dr. Rajesh Sharma / Volunteer Name"
                     className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-medium text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
                   />
                 </div>
@@ -421,9 +438,10 @@ export default function LoginPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                    Department
+                    {reqRole === "admin" ? "Department (Coordinator)" : "Department"}
                   </label>
                   <select
+                    required
                     value={reqDept}
                     onChange={(e) => setReqDept(e.target.value)}
                     className="w-full h-10 px-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-medium text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
