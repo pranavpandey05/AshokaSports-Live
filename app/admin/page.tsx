@@ -245,13 +245,13 @@ export default function AdminPage() {
   // Podium Entry state
   const [podiumSport, setPodiumSport] = useState("100m Sprint");
   const [podiumGender, setPodiumGender] = useState<"boys" | "girls">("boys");
-  const [goldDept, setGoldDept] = useState("CSE");
+  const [goldDept, setGoldDept] = useState("");
   const [goldAthlete, setGoldAthlete] = useState("");
   const [goldMark, setGoldMark] = useState("");
-  const [silverDept, setSilverDept] = useState("ME");
+  const [silverDept, setSilverDept] = useState("");
   const [silverAthlete, setSilverAthlete] = useState("");
   const [silverMark, setSilverMark] = useState("");
-  const [bronzeDept, setBronzeDept] = useState("ECE");
+  const [bronzeDept, setBronzeDept] = useState("");
   const [bronzeAthlete, setBronzeAthlete] = useState("");
   const [bronzeMark, setBronzeMark] = useState("");
 
@@ -2242,9 +2242,13 @@ export default function AdminPage() {
     }
   }, [drawBracketGender, sportsList, drawSportName]);
 
-  // Save Podium results handler (Consistent 10 / 8 / 5 points across all sports)
+  // Save Podium results handler
   const handleSavePodium = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!goldDept || !silverDept || !bronzeDept) {
+      showError("Please select departments for Gold, Silver, and Bronze positions.");
+      return;
+    }
     if (!goldAthlete.trim() || !silverAthlete.trim() || !bronzeAthlete.trim()) {
       showError("Please fill in athlete / team captain names for all three podium positions.");
       return;
@@ -2312,12 +2316,15 @@ export default function AdminPage() {
     );
 
     showSuccess(
-      `Podium results for ${podiumSport} (${podiumGender}) recorded! Gold = 10 pts, Silver = 8 pts, Bronze = 5 pts credited to departmental tallies.`
+      `Podium results for ${podiumSport} (${podiumGender}) recorded.`
     );
+    setGoldDept("");
     setGoldAthlete("");
     setGoldMark("");
+    setSilverDept("");
     setSilverAthlete("");
     setSilverMark("");
+    setBronzeDept("");
     setBronzeAthlete("");
     setBronzeMark("");
   };
@@ -2585,7 +2592,7 @@ export default function AdminPage() {
                 >
                   {(fixtureBracketSports.length > 0 ? fixtureBracketSports : sportsList).map((sp) => (
                     <option key={sp.id} value={sp.name}>
-                      {sp.name} ({sp.category_group.toUpperCase()})
+                      {sp.name}
                     </option>
                   ))}
                 </select>
@@ -2678,11 +2685,7 @@ export default function AdminPage() {
                     >
                       {KNOCKOUT_STAGES.map((stage) => (
                         <option key={stage} value={stage}>
-                          {stage === "3rd Position Match"
-                            ? "3rd Position Match (Bronze • 5 pts)"
-                            : stage === "Final"
-                            ? "Final (Gold 10 / Silver 8 pts)"
-                            : stage}
+                          {stage}
                         </option>
                       ))}
                     </select>
@@ -2774,18 +2777,15 @@ export default function AdminPage() {
             </form>
           </section>
 
-          {/* Fair-Chance Tournament Draw Generator (No BYEs • Sequential Stage Unlock) */}
+          {/* Tournament Draw Generator */}
           <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <Swords className="w-4 h-4 text-[#1E3A8A]" />
                 <div>
                   <h2 className="text-base font-extrabold text-[#0F172A]">
-                    Fair-Chance Draw Generator (Zero BYEs &amp; Sequential Stages)
+                    Knockout Draw Generator
                   </h2>
-                  <p className="text-xs text-[#475569]">
-                    Every team plays to advance—no free passes. Generates only the opening stage for one-by-one match approval; later rounds unlock automatically once prerequisite matches lock.
-                  </p>
                 </div>
               </div>
               <span className="self-start sm:self-center inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-[#1E3A8A] border border-blue-200">
@@ -2817,7 +2817,7 @@ export default function AdminPage() {
                   >
                     {(drawBracketSports.length > 0 ? drawBracketSports : sportsList).map((sp) => (
                       <option key={sp.id} value={sp.name}>
-                        {sp.name} ({sp.category_group.toUpperCase()})
+                        {sp.name}
                       </option>
                     ))}
                   </select>
@@ -2930,16 +2930,16 @@ export default function AdminPage() {
                     {(() => {
                       const n = drawParticipatingDepts.length;
                       if (n < 2) return "Select at least 2 teams to preview draw";
-                      if (n === 2) return "2 Teams → Direct Final (1 Match • Zero BYEs)";
+                      if (n === 2) return "2 Teams → Direct Final";
                       if (n === 3) {
-                        return "3 Teams → 3-Match Group Stage (Round-Robin) → Top 2 to Final, 3rd earns Bronze (5 pts)";
+                        return "3 Teams → 3-Match Group Stage (Round-Robin) → Top 2 to Final";
                       }
                       if (n % 2 === 0) {
                         const opening =
                           n === 4 ? "2 Semifinals" : n === 8 ? "4 Quarterfinals" : `${n / 2} Round 1 Matches`;
-                        return `${n} Teams (Even) → ${opening} (Zero BYEs • Next stages unlock after completion)`;
+                        return `${n} Teams → ${opening}`;
                       }
-                      return `${n} Teams (Odd) → ${(n - 1) / 2} Round 1 Matches + 1 Play-In / Eliminator (Zero BYEs • Every team plays)`;
+                      return `${n} Teams → ${(n - 1) / 2} Round 1 Matches + Play-In / Eliminator`;
                     })()}
                   </div>
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569] cursor-pointer">
@@ -2984,7 +2984,7 @@ export default function AdminPage() {
                       )}
                       {draftDraw.bronzeTeam && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                          3rd Place Bronze (5 pts): {draftDraw.bronzeTeam.code}
+                          3rd Place Bronze: {draftDraw.bronzeTeam.code}
                         </span>
                       )}
                     </div>
@@ -3254,7 +3254,7 @@ export default function AdminPage() {
                     <div className="text-emerald-800 mt-0.5">
                       All prerequisite matches for {fixturesSportFilter} ({fixturesGenderFilter.toUpperCase()}) are completed &amp; locked.
                       {unlockCheck.bronzeTeam
-                        ? ` 3rd Place Bronze (5 pts): ${unlockCheck.bronzeTeam.code}.`
+                        ? ` 3rd Place Bronze: ${unlockCheck.bronzeTeam.code}.`
                         : ""}
                     </div>
                   </div>
@@ -3909,15 +3909,34 @@ export default function AdminPage() {
       )}
 
       {/* TAB 3: PODIUM RESULTS ENTRY */}
-      {activeTab === "podium" && (
+      {activeTab === "podium" && (() => {
+        const podiumBracketSports = sportsList.filter((sp) =>
+          isSportEnabledForBracket(sp, podiumGender)
+        );
+        const eventOptions =
+          podiumBracketSports.length > 0 ? podiumBracketSports : sportsList;
+
+        const scopedFixtures = fixturesList.filter(
+          (f) =>
+            f.sport_name.toLowerCase() === podiumSport.toLowerCase() &&
+            f.bracket_gender === podiumGender
+        );
+        const participatingCodes = new Set<string>();
+        for (const f of scopedFixtures) {
+          if (f.team_a_code && f.team_a_code !== "TBD") participatingCodes.add(f.team_a_code);
+          if (f.team_b_code && f.team_b_code !== "TBD") participatingCodes.add(f.team_b_code);
+        }
+        const podiumDeptOptions =
+          participatingCodes.size > 0
+            ? AITM_DEPARTMENTS.filter((d) => participatingCodes.has(d.code))
+            : AITM_DEPARTMENTS;
+
+        return (
         <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-6">
           <div className="pb-4 border-b border-slate-100">
             <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
-              Record Podium Winners & Medal Positions
+              Record Podium Winners &amp; Medal Positions
             </h2>
-            <p className="text-xs text-[#475569] mt-0.5">
-              Awards points directly to department tallies: Gold (10 pts), Silver (8 pts), Bronze (5 pts) uniformly across all sports including Football and Cricket.
-            </p>
           </div>
 
           <form onSubmit={handleSavePodium} className="space-y-6 text-xs">
@@ -3926,12 +3945,17 @@ export default function AdminPage() {
                 <label className="block font-bold text-[#0F172A] mb-1">Select Event / Sport:</label>
                 <select
                   value={podiumSport}
-                  onChange={(e) => setPodiumSport(e.target.value)}
+                  onChange={(e) => {
+                    setPodiumSport(e.target.value);
+                    setGoldDept("");
+                    setSilverDept("");
+                    setBronzeDept("");
+                  }}
                   className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-bold"
                 >
-                  {sportsList.map((sp) => (
+                  {eventOptions.map((sp) => (
                     <option key={sp.id} value={sp.name}>
-                      {sp.name} ({sp.category_group === "outdoor" || sp.category_group === "indoor" ? "Team / Match Sport" : "Track & Field"})
+                      {sp.name}
                     </option>
                   ))}
                 </select>
@@ -3941,7 +3965,22 @@ export default function AdminPage() {
                 <label className="block font-bold text-[#0F172A] mb-1">Gender Bracket:</label>
                 <select
                   value={podiumGender}
-                  onChange={(e) => setPodiumGender(e.target.value as any)}
+                  onChange={(e) => {
+                    const nextGender = e.target.value as "boys" | "girls";
+                    setPodiumGender(nextGender);
+                    setGoldDept("");
+                    setSilverDept("");
+                    setBronzeDept("");
+                    const nextSports = sportsList.filter((sp) =>
+                      isSportEnabledForBracket(sp, nextGender)
+                    );
+                    if (
+                      nextSports.length > 0 &&
+                      !nextSports.some((sp) => sp.name === podiumSport)
+                    ) {
+                      setPodiumSport(nextSports[0].name);
+                    }
+                  }}
                   className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-bold"
                 >
                   <option value="boys">Boys Bracket</option>
@@ -3954,18 +3993,19 @@ export default function AdminPage() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {/* 1st Gold */}
               <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-300 space-y-3">
-                <div className="font-extrabold text-sm text-amber-900 flex items-center justify-between">
+                <div className="font-extrabold text-sm text-amber-900">
                   <span>1st Place (Gold Medal)</span>
-                  <span className="font-mono">+10 Pts</span>
                 </div>
                 <div>
                   <label className="block font-semibold mb-1">Winning Department:</label>
                   <select
+                    required
                     value={goldDept}
                     onChange={(e) => setGoldDept(e.target.value)}
                     className="w-full h-8 px-2 rounded bg-white border border-amber-300 font-bold"
                   >
-                    {AITM_DEPARTMENTS.map((d) => (
+                    <option value="">Select Department</option>
+                    {podiumDeptOptions.map((d) => (
                       <option key={d.code} value={d.code}>{d.code} — {d.name}</option>
                     ))}
                   </select>
@@ -3996,18 +4036,19 @@ export default function AdminPage() {
 
               {/* 2nd Silver */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-300 space-y-3">
-                <div className="font-extrabold text-sm text-slate-800 flex items-center justify-between">
+                <div className="font-extrabold text-sm text-slate-800">
                   <span>2nd Place (Silver Medal)</span>
-                  <span className="font-mono">+8 Pts</span>
                 </div>
                 <div>
                   <label className="block font-semibold mb-1">Winning Department:</label>
                   <select
+                    required
                     value={silverDept}
                     onChange={(e) => setSilverDept(e.target.value)}
                     className="w-full h-8 px-2 rounded bg-white border border-slate-300 font-bold"
                   >
-                    {AITM_DEPARTMENTS.map((d) => (
+                    <option value="">Select Department</option>
+                    {podiumDeptOptions.map((d) => (
                       <option key={d.code} value={d.code}>{d.code} — {d.name}</option>
                     ))}
                   </select>
@@ -4038,18 +4079,19 @@ export default function AdminPage() {
 
               {/* 3rd Bronze */}
               <div className="p-4 rounded-xl bg-amber-50/20 border border-amber-200 space-y-3">
-                <div className="font-extrabold text-sm text-amber-950 flex items-center justify-between">
+                <div className="font-extrabold text-sm text-amber-950">
                   <span>3rd Place (Bronze Medal)</span>
-                  <span className="font-mono">+5 Pts</span>
                 </div>
                 <div>
                   <label className="block font-semibold mb-1">Winning Department:</label>
                   <select
+                    required
                     value={bronzeDept}
                     onChange={(e) => setBronzeDept(e.target.value)}
                     className="w-full h-8 px-2 rounded bg-white border border-amber-200 font-bold"
                   >
-                    {AITM_DEPARTMENTS.map((d) => (
+                    <option value="">Select Department</option>
+                    {podiumDeptOptions.map((d) => (
                       <option key={d.code} value={d.code}>{d.code} — {d.name}</option>
                     ))}
                   </select>
@@ -4084,11 +4126,12 @@ export default function AdminPage() {
               className="py-2.5 px-6 rounded-lg bg-[#059669] hover:bg-[#059669]/90 text-white font-bold transition-colors flex items-center gap-2 shadow-sm"
             >
               <Award className="w-4 h-4" />
-              <span>Record Podium & Update Department Points</span>
+              <span>Record Podium &amp; Update Department Points</span>
             </button>
           </form>
         </section>
-      )}
+        );
+      })()}
 
       {/* TAB 5: ACCESS APPROVALS & TEAM ROLES */}
       {activeTab === "approvals" && (
