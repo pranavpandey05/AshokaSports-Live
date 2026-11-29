@@ -3,6 +3,7 @@ import {
   createInitialKabaddiState,
   normalizeSportKey,
 } from "@/lib/scoring/sportState";
+import { isFinalStage, isThirdPositionStage } from "@/lib/constants/sports";
 
 export interface BracketTeamInput {
   id: string;
@@ -324,5 +325,68 @@ export async function propagateMatchProgression(
     return { advancedToNext, routedToThird };
   } catch {
     return { advancedToNext: false, routedToThird: false };
+  }
+}
+
+export interface DeleteFixtureTarget {
+  id: string;
+  sport_id?: string | null;
+  sport_name?: string | null;
+  bracket_gender?: "boys" | "girls" | string | null;
+  stage_label?: string | null;
+}
+
+/**
+ * Safely deletes a fixture from Supabase `public.matches`, removing any linked
+ * `podium_results` rows if the match was a Final (positions 1 & 2) or 3rd Position Match (position 3).
+ */
+export async function deleteFixtureSafely(
+  supabaseClient: any,
+  match: DeleteFixtureTarget
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabaseClient || !match?.id) {
+    return { ok: false, error: "Invalid match reference." };
+  }
+
+  try {
+    const isFinal = isFinalStage(match.stage_label);
+    const isThird = isThirdPositionStage(match.stage_label);
+
+    // Clean up any linked podium_results rows for Final or 3rd Position Match
+    if ((isFinal || isThird) && match.bracket_gender) {
+      const sportIds = Array.from(
+        new Set(
+          [match.sport_id, match.sport_name?.toLowerCase()]
+            .filter((v): v is string => Boolean(v && v.trim()))
+        )
+      );
+
+      if (sportIds.length > 0) {
+        const positions = isFinal ? [1, 2] : [3];
+        const { error: podiumErr } = await supabaseClient
+          .from("podium_results")
+          .delete()
+          .in("sport_id", sportIds)
+          .eq("bracket_gender", match.bracket_gender)
+          .in("position", positions);
+
+        if (podiumErr) {
+          console.warn("Note deleting linked podium_results:", podiumErr.message);
+        }
+      }
+    }
+
+    const { error } = await supabaseClient
+      .from("matches")
+      .delete()
+      .eq("id", match.id);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Unexpected error deleting fixture." };
   }
 }

@@ -48,6 +48,7 @@ import { CricketSquadManager } from "@/components/scorer/CricketSquadManager";
 import {
   generateKnockoutDraw,
   propagateMatchProgression,
+  deleteFixtureSafely,
 } from "@/lib/utils/knockoutBracket";
 
 export interface OfficialRoleItem {
@@ -1511,12 +1512,17 @@ export default function AdminPage() {
 
   // Delete fixture (Super Admin / Admin)
   const handleDeleteFixture = async (matchId: string) => {
+    if (currentUserRole !== "super_admin" && currentUserRole !== "admin") {
+      showError("Only Admin or Super Admin can remove fixtures.");
+      return;
+    }
+
     const target = fixturesList.find((m) => m.id === matchId);
     if (!target) return;
 
     if (
       !confirm(
-        `Delete fixture "${target.team_a_code} vs ${target.team_b_code} (${target.sport_name})"? This cannot be undone.`
+        `Remove fixture "${target.team_a_code} vs ${target.team_b_code} (${target.sport_name} • ${target.stage_label})"? Any linked podium results for this match will also be cleaned up. This cannot be undone.`
       )
     ) {
       return;
@@ -1527,13 +1533,16 @@ export default function AdminPage() {
       process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
     if (hasSupabaseUrl && navigator.onLine) {
-      const { error } = await (supabase as any)
-        .from("matches")
-        .delete()
-        .eq("id", matchId);
+      const res = await deleteFixtureSafely(supabase, {
+        id: target.id,
+        sport_id: target.sport_id,
+        sport_name: target.sport_name,
+        bracket_gender: target.bracket_gender,
+        stage_label: target.stage_label,
+      });
 
-      if (error) {
-        showError(`Failed to delete fixture in Supabase: ${error.message}`);
+      if (!res.ok) {
+        showError(`Failed to delete fixture in Supabase: ${res.error}`);
         return;
       }
     }
@@ -1545,7 +1554,7 @@ export default function AdminPage() {
       `Deleted match ${target.id} (${target.team_a_code} vs ${target.team_b_code})`,
       matchId
     );
-    showSuccess(`Fixture deleted from database.`);
+    showSuccess(`Removed fixture ${target.team_a_code} vs ${target.team_b_code} (${target.sport_name}).`);
   };
 
   // Add Sport handler (persists to Supabase public.sports)
@@ -2612,14 +2621,17 @@ export default function AdminPage() {
                                 <span>Lock</span>
                               </button>
                             )}
-                            <button
-                              onClick={() => handleDeleteFixture(f.id)}
-                              className="p-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
-                              title="Delete fixture"
-                              aria-label="Delete fixture"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {(currentUserRole === "super_admin" || currentUserRole === "admin") && (
+                              <button
+                                onClick={() => handleDeleteFixture(f.id)}
+                                className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors inline-flex items-center gap-1"
+                                title="Remove Fixture"
+                                aria-label="Remove Fixture"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

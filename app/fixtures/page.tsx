@@ -16,11 +16,13 @@ import {
   Shield,
   Pin,
   AlertCircle,
+  Trash2,
 } from "lucide-react";
 import { useDepartment } from "@/context/DepartmentContext";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS, isFinalStage, isSportEnabledForBracket, isThirdPositionStage } from "@/lib/constants/sports";
 import { supabase } from "@/lib/supabase/client";
+import { deleteFixtureSafely } from "@/lib/utils/knockoutBracket";
 import {
   getMatchSummaryDetail,
   isMissingMatchColumnError,
@@ -69,6 +71,104 @@ export default function FixturesPage() {
   const [sportFilter, setSportFilter] = useState<string>("all");
   const [deptFilter, setDeptFilter] = useState<string>("all");
   const [sportsOptions, setSportsOptions] = useState(AITM_SPORTS);
+  const [canDeleteFixtures, setCanDeleteFixtures] = useState<boolean>(false);
+  const [deletingMatchId, setDeletingMatchId] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Check authenticated role (only approved admin or super_admin can remove fixtures)
+  useEffect(() => {
+    let isMounted = true;
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    async function checkAdminPermission() {
+      if (!hasSupabaseUrl) {
+        if (isMounted) setCanDeleteFixtures(false);
+        return;
+      }
+      try {
+        const { data } = await supabase.auth.getSession();
+        const sessionUser = data?.session?.user || null;
+        if (!sessionUser) {
+          if (isMounted) setCanDeleteFixtures(false);
+          return;
+        }
+
+        const emailFilter = sessionUser.email
+          ? `user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`
+          : `user_id.eq.${sessionUser.id}`;
+
+        const { data: roleRow } = await (supabase as any)
+          .from("user_roles")
+          .select("role, approval_status")
+          .or(emailFilter)
+          .eq("approval_status", "approved")
+          .maybeSingle();
+
+        const allowed =
+          roleRow?.role === "admin" || roleRow?.role === "super_admin";
+        if (isMounted) setCanDeleteFixtures(Boolean(allowed));
+      } catch {
+        if (isMounted) setCanDeleteFixtures(false);
+      }
+    }
+
+    checkAdminPermission();
+
+    const { data: authListener } = hasSupabaseUrl
+      ? supabase.auth.onAuthStateChange(() => {
+          checkAdminPermission();
+        })
+      : { data: null };
+
+    return () => {
+      isMounted = false;
+      authListener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  const handleRemoveFixture = async (match: FixtureItem) => {
+    if (!canDeleteFixtures) return;
+
+    const confirmed = confirm(
+      `Remove fixture "${match.team_a_code} vs ${match.team_b_code} (${match.sport_name} • ${match.stage_label})"? Any linked podium results for this match will also be removed. This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setDeletingMatchId(match.id);
+    setToastMessage(null);
+
+    try {
+      const res = await deleteFixtureSafely(supabase, {
+        id: match.id,
+        sport_id: match.sport_id,
+        sport_name: match.sport_name,
+        bracket_gender: match.bracket_gender,
+        stage_label: match.stage_label,
+      });
+
+      if (!res.ok) {
+        setToastMessage({
+          type: "error",
+          text: `Failed to remove fixture: ${res.error || "Permission denied or network error."}`,
+        });
+        return;
+      }
+
+      setFixtures((prev) => prev.filter((item) => item.id !== match.id));
+      setToastMessage({
+        type: "success",
+        text: `Removed fixture ${match.team_a_code} vs ${match.team_b_code} (${match.sport_name}).`,
+      });
+      setTimeout(() => setToastMessage(null), 5000);
+    } finally {
+      setDeletingMatchId(null);
+    }
+  };
 
   // Sync pinned department filter when selectedDeptCode changes
   useEffect(() => {
@@ -302,6 +402,33 @@ export default function FixturesPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Success / Error Toast Banner */}
+      {toastMessage && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 shadow-xs ${
+            toastMessage.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toastMessage.type === "success" ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            )}
+            <span>{toastMessage.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="text-xs font-bold opacity-70 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Page Title & Rules Notice Header */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -732,18 +859,33 @@ export default function FixturesPage() {
                     </div>
                   )}
 
-                  {/* Match Center Action Link */}
-                  <Link
-                    href={`/matches/${match.id}`}
-                    className="self-end sm:self-center py-1.5 px-3 rounded-lg bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-[#E2E8F0] hover:border-[#1E3A8A] text-xs font-bold text-[#0F172A] transition-all flex items-center gap-1 shrink-0 group"
-                  >
-                    <span>
-                      {normalizeSportKey(match.sport_name) === "cricket"
-                        ? "Full Scorecard & Lineup"
-                        : "Match Center & Lineup"}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                  </Link>
+                  {/* Match Center & Admin Remove Action */}
+                  <div className="self-end sm:self-center flex items-center gap-2 shrink-0">
+                    {canDeleteFixtures && (
+                      <button
+                        type="button"
+                        disabled={deletingMatchId === match.id}
+                        onClick={() => handleRemoveFixture(match)}
+                        className="py-1.5 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 text-xs font-bold transition-colors inline-flex items-center gap-1"
+                        title="Remove Fixture (Admin / Super Admin)"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{deletingMatchId === match.id ? "Removing..." : "Remove Fixture"}</span>
+                      </button>
+                    )}
+
+                    <Link
+                      href={`/matches/${match.id}`}
+                      className="py-1.5 px-3 rounded-lg bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-[#E2E8F0] hover:border-[#1E3A8A] text-xs font-bold text-[#0F172A] transition-all flex items-center gap-1 group"
+                    >
+                      <span>
+                        {normalizeSportKey(match.sport_name) === "cricket"
+                          ? "Full Scorecard & Lineup"
+                          : "Match Center & Lineup"}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </Link>
+                  </div>
                 </div>
               </div>
             );
