@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useDepartment } from "@/context/DepartmentContext";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
-import { AITM_SPORTS } from "@/lib/constants/sports";
+import { AITM_SPORTS, isFinalStage, isThirdPositionStage } from "@/lib/constants/sports";
 import { supabase } from "@/lib/supabase/client";
 import {
   getMatchSummaryDetail,
@@ -167,7 +167,7 @@ export default function FixturesPage() {
                   sport_id: m.sport_id,
                   sport_name: sportName,
                   bracket_gender: m.bracket_gender,
-                  stage_label: m.stage_label || "League Match",
+                  stage_label: m.stage_label || "Round 1 (Knockout)",
                   venue: m.venue || "Main Campus Ground",
                   scheduled_at: m.scheduled_at,
                   reporting_mins_before: m.sport?.reporting_mins_before || 15,
@@ -521,8 +521,20 @@ export default function FixturesPage() {
                     <span className="text-xs font-bold text-[#0F172A]">
                       {match.sport_name}
                     </span>
-                    <span className="text-xs text-[#475569]">
-                      • {match.stage_label}
+                    <span
+                      className={`text-xs font-semibold ${
+                        isThirdPositionStage(match.stage_label)
+                          ? "px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold"
+                          : isFinalStage(match.stage_label)
+                          ? "px-2 py-0.5 rounded bg-[#EFF6FF] text-[#1E3A8A] border border-blue-200 font-bold"
+                          : "text-[#475569]"
+                      }`}
+                    >
+                      {isThirdPositionStage(match.stage_label)
+                        ? "• 3rd Position Match (Bronze)"
+                        : isFinalStage(match.stage_label)
+                        ? "• Final (Gold / Silver)"
+                        : `• ${match.stage_label}`}
                     </span>
                   </div>
 

@@ -43,6 +43,11 @@ DECLARE
   v_score_against NUMERIC;
   v_score_diff NUMERIC;
   v_total_points NUMERIC;
+  v_stage_norm TEXT;
+  v_winner_dept_id TEXT;
+  v_team_a_dept_id TEXT;
+  v_team_b_dept_id TEXT;
+  v_loser_dept_id TEXT;
 BEGIN
   -- Identify affected sport and bracket gender
   IF TG_OP = 'DELETE' THEN
@@ -59,6 +64,81 @@ BEGIN
   FROM sports s
   WHERE s.id = v_sport_id OR s.name = v_sport_id
   LIMIT 1;
+
+  -- Sync Final (Gold = 10, Silver = 8) & 3rd Position Match (Bronze = 5) to podium_results
+  IF TG_OP IN ('INSERT', 'UPDATE')
+     AND v_sport_id IS NOT NULL
+     AND v_bracket_gender IS NOT NULL
+     AND NEW.status = 'completed'
+     AND NEW.winner_id IS NOT NULL
+     AND NEW.winner_id != ''
+     AND lower(NEW.winner_id) != 'draw' THEN
+
+    v_stage_norm := lower(trim(COALESCE(NEW.stage_label, '')));
+
+    SELECT id INTO v_winner_dept_id
+    FROM departments
+    WHERE id = NEW.winner_id OR short_code = NEW.winner_id
+    LIMIT 1;
+
+    SELECT id INTO v_team_a_dept_id
+    FROM departments
+    WHERE id = NEW.team_a_id OR short_code = NEW.team_a_id
+    LIMIT 1;
+
+    SELECT id INTO v_team_b_dept_id
+    FROM departments
+    WHERE id = NEW.team_b_id OR short_code = NEW.team_b_id
+    LIMIT 1;
+
+    IF v_winner_dept_id IS NOT NULL THEN
+      v_loser_dept_id := CASE
+        WHEN v_winner_dept_id = v_team_a_dept_id THEN v_team_b_dept_id
+        WHEN v_winner_dept_id = v_team_b_dept_id THEN v_team_a_dept_id
+        ELSE NULL
+      END;
+
+      IF v_stage_norm IN ('final', 'finals', 'grand final') THEN
+        DELETE FROM public.podium_results
+        WHERE sport_id = v_sport_id
+          AND bracket_gender = v_bracket_gender
+          AND position = 1;
+
+        INSERT INTO public.podium_results (
+          sport_id, bracket_gender, position, department_id, performance_mark, awarded_pts
+        ) VALUES (
+          v_sport_id, v_bracket_gender, 1, v_winner_dept_id,
+          COALESCE(NEW.result_note, 'Final Champion (Gold)'), 10
+        );
+
+        IF v_loser_dept_id IS NOT NULL AND v_loser_dept_id != v_winner_dept_id THEN
+          DELETE FROM public.podium_results
+          WHERE sport_id = v_sport_id
+            AND bracket_gender = v_bracket_gender
+            AND position = 2;
+
+          INSERT INTO public.podium_results (
+            sport_id, bracket_gender, position, department_id, performance_mark, awarded_pts
+          ) VALUES (
+            v_sport_id, v_bracket_gender, 2, v_loser_dept_id,
+            COALESCE(NEW.result_note, 'Final Runner-up (Silver)'), 8
+          );
+        END IF;
+      ELSIF v_stage_norm IN ('3rd position match', '3rd place match', '3rd place playoff', 'bronze medal match') THEN
+        DELETE FROM public.podium_results
+        WHERE sport_id = v_sport_id
+          AND bracket_gender = v_bracket_gender
+          AND position = 3;
+
+        INSERT INTO public.podium_results (
+          sport_id, bracket_gender, position, department_id, performance_mark, awarded_pts
+        ) VALUES (
+          v_sport_id, v_bracket_gender, 3, v_winner_dept_id,
+          COALESCE(NEW.result_note, '3rd Position Match Winner (Bronze)'), 5
+        );
+      END IF;
+    END IF;
+  END IF;
 
   IF v_sport_id IS NOT NULL AND v_bracket_gender IS NOT NULL THEN
     -- Loop over every registered department
@@ -117,27 +197,30 @@ BEGIN
     END LOOP;
   END IF;
 
-  -- 3. Idempotently recompute total_overall_pts for ALL departments:
-  -- Total = (Sum of league points from points_table) + (Sum of podium points: Gold=10, Silver=8, Bronze=5)
+  -- 3. Idempotently recompute medal counts & total_overall_pts for ALL departments:
+  -- Total = (Sum of match points from points_table) + (Sum of podium points: Gold=10, Silver=8, Bronze=5)
   -- Zero fair-play bonus points. Uniform across all sports including Football & Cricket.
   UPDATE departments d
-  SET total_overall_pts = COALESCE((
-    SELECT SUM(pt.total_points)
-    FROM points_table pt
-    WHERE pt.department_id = d.id
-  ), 0) + COALESCE((
-    SELECT SUM(
-      CASE 
-        WHEN pr.position = 1 THEN 10
-        WHEN pr.position = 2 THEN 8
-        WHEN pr.position = 3 THEN 5
-        ELSE COALESCE(pr.awarded_pts, 0)
-      END
-    )
-    FROM podium_results pr
-    WHERE pr.department_id = d.id
-  ), 0),
-  updated_at = now()
+  SET gold_count = COALESCE((SELECT COUNT(*) FROM podium_results WHERE department_id = d.id AND position = 1), 0),
+      silver_count = COALESCE((SELECT COUNT(*) FROM podium_results WHERE department_id = d.id AND position = 2), 0),
+      bronze_count = COALESCE((SELECT COUNT(*) FROM podium_results WHERE department_id = d.id AND position = 3), 0),
+      total_overall_pts = COALESCE((
+        SELECT SUM(pt.total_points)
+        FROM points_table pt
+        WHERE pt.department_id = d.id
+      ), 0) + COALESCE((
+        SELECT SUM(
+          CASE 
+            WHEN pr.position = 1 THEN 10
+            WHEN pr.position = 2 THEN 8
+            WHEN pr.position = 3 THEN 5
+            ELSE COALESCE(pr.awarded_pts, 0)
+          END
+        )
+        FROM podium_results pr
+        WHERE pr.department_id = d.id
+      ), 0),
+      updated_at = now()
   WHERE d.id IS NOT NULL;
 
   RETURN NULL;

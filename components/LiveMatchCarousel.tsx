@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
+import { isFinalStage, isThirdPositionStage } from "@/lib/constants/sports";
 import {
   getMatchSummaryDetail,
   isMissingMatchColumnError,
@@ -125,7 +126,7 @@ export function LiveMatchCarousel() {
               status: m.status,
               sport_name: sportName,
               bracket_gender: m.bracket_gender || "boys",
-              stage_label: m.stage_label || "Group Match",
+              stage_label: m.stage_label || "Round 1 (Knockout)",
               team_a_code: m.team_a?.short_code || "TBD",
               team_a_name: m.team_a?.name || "Team A",
               team_a_color: m.team_a?.badge_color || "#1E3A8A",
@@ -323,7 +324,15 @@ export function LiveMatchCarousel() {
                   </div>
 
                   {/* Sport & Stage */}
-                  <span className="text-[11px] font-semibold text-[#475569] truncate">
+                  <span
+                    className={`text-[11px] font-semibold truncate ${
+                      isThirdPositionStage(match.stage_label)
+                        ? "text-amber-700 font-bold"
+                        : isFinalStage(match.stage_label)
+                        ? "text-[#1E3A8A] font-bold"
+                        : "text-[#475569]"
+                    }`}
+                  >
                     {match.sport_name} • {match.stage_label}
                   </span>
                 </div>

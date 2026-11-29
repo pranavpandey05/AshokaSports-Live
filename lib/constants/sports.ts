@@ -18,7 +18,7 @@ export const AITM_SPORTS: Sport[] = [
     playing_squad_size: 11,
     bench_squad_size: 4,
     reporting_mins_before: 15,
-    rules_summary: "12 Overs per innings in league stage; 15 Overs in knockouts. White ball, college jersey mandatory.",
+    rules_summary: "12 Overs per innings in early knockout rounds; 15 Overs in Semifinals, 3rd Position Match & Final. White ball, college jersey mandatory.",
   },
   {
     id: "sport-football",
@@ -351,3 +351,29 @@ export const AITM_SPORTS: Sport[] = [
     rules_summary: "Boys: 800g; Girls: 600g. Tip must strike the ground first.",
   },
 ];
+
+export const KNOCKOUT_STAGES = [
+  "Round 1 (Knockout)",
+  "Pre-Quarterfinal",
+  "Quarterfinal",
+  "Semifinal",
+  "3rd Position Match",
+  "Final",
+] as const;
+
+export type KnockoutStage = (typeof KNOCKOUT_STAGES)[number];
+
+export function isThirdPositionStage(stageLabel?: string | null): boolean {
+  const normalized = (stageLabel || "").trim().toLowerCase();
+  return (
+    normalized === "3rd position match" ||
+    normalized === "3rd place match" ||
+    normalized === "3rd place playoff" ||
+    normalized === "bronze medal match"
+  );
+}
+
+export function isFinalStage(stageLabel?: string | null): boolean {
+  const normalized = (stageLabel || "").trim().toLowerCase();
+  return normalized === "final" || normalized === "finals" || normalized === "grand final";
+}

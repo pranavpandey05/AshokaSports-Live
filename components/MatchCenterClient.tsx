@@ -21,6 +21,7 @@ import {
 import { supabase } from "@/lib/supabase/client";
 import { SportScorecard } from "@/components/SportScorecard";
 import { isMissingMatchColumnError } from "@/lib/scoring/sportState";
+import { isFinalStage, isThirdPositionStage } from "@/lib/constants/sports";
 
 export interface LineupPlayer {
   id: string;
@@ -367,8 +368,21 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               {isBoys ? "Boys Bracket" : "Girls Bracket"}
             </span>
 
-            <span className="text-xs font-bold text-[#0F172A]">
+            <span
+              className={`text-xs font-bold ${
+                isThirdPositionStage(matchData.stage_label)
+                  ? "px-2.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
+                  : isFinalStage(matchData.stage_label)
+                  ? "px-2.5 py-0.5 rounded bg-[#EFF6FF] text-[#1E3A8A] border border-blue-200"
+                  : "text-[#0F172A]"
+              }`}
+            >
               {matchData.sport_name} • {matchData.stage_label}
+              {isThirdPositionStage(matchData.stage_label)
+                ? " (Bronze • 5 pts)"
+                : isFinalStage(matchData.stage_label)
+                ? " (Gold 10 / Silver 8 pts)"
+                : ""}
             </span>
           </div>
 

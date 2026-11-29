@@ -150,7 +150,7 @@ export function SportGenderFilter({
           <span>Select Sport Event ({filteredSports.length})</span>
           <span className="text-[10px] text-slate-400">
             Selected: <strong className="text-[#0F172A]">{selectedSport.name}</strong> (
-            {selectedSport.format_type === "podium_heat" ? "Podium Heats" : "League / Knockout"})
+            {selectedSport.format_type === "podium_heat" ? "Podium Heats" : "Knockout Format"})
           </span>
         </div>
 

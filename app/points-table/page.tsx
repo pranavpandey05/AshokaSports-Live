@@ -26,7 +26,6 @@ interface LeaguePointsItem {
   department_code: string;
   department_name: string;
   badge_color: string;
-  pool: "Pool A" | "Pool B";
   played: number;
   won: number;
   lost: number;
@@ -48,7 +47,7 @@ interface PodiumItem {
   performance_mark: string;
 }
 
-// Fallback league data across pools (empty slate)
+// Fallback knockout standings data (empty slate)
 const FALLBACK_LEAGUE_STANDINGS: LeaguePointsItem[] = [];
 
 // Fallback podium results for track/field/heat events (empty slate)
@@ -61,7 +60,6 @@ export default function PointsTablePage() {
   const { selectedDeptCode } = useDepartment();
   const [selectedSport, setSelectedSport] = useState<Sport>(AITM_SPORTS[0]);
   const [selectedBracketGender, setSelectedBracketGender] = useState<"boys" | "girls">("boys");
-  const [selectedPool, setSelectedPool] = useState<"all" | "Pool A" | "Pool B">("all");
   const [leagueStandings, setLeagueStandings] = useState<LeaguePointsItem[]>(FALLBACK_LEAGUE_STANDINGS);
   const [podiumWinners, setPodiumWinners] = useState<PodiumItem[]>(FALLBACK_PODIUM_RESULTS.boys);
   const [isLoading, setIsLoading] = useState(false);
@@ -129,12 +127,11 @@ export default function PointsTablePage() {
               .order("score_diff", { ascending: false });
 
             if (data && data.length > 0) {
-              const mapped: LeaguePointsItem[] = data.map((d: any, i: number) => ({
+              const mapped: LeaguePointsItem[] = data.map((d: any) => ({
                 id: d.id,
                 department_code: d.department?.short_code || "AITM",
                 department_name: d.department?.name || "Department",
                 badge_color: d.department?.badge_color || "#1E3A8A",
-                pool: i % 2 === 0 ? "Pool A" : "Pool B",
                 played: d.played,
                 won: d.won,
                 lost: d.lost,
@@ -200,11 +197,7 @@ export default function PointsTablePage() {
   }, [selectedSport, selectedBracketGender]);
 
   const isPodiumFormat = selectedSport.format_type === "podium_heat";
-
-  const displayedLeague =
-    selectedPool === "all"
-      ? leagueStandings
-      : leagueStandings.filter((row) => row.pool === selectedPool);
+  const displayedLeague = leagueStandings;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -359,7 +352,7 @@ export default function PointsTablePage() {
           )}
         </section>
       ) : (
-        /* Team League / Match Standings */
+        /* Team Knockout Standings */
         <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
           {/* Table Header Controls */}
           <div className="p-5 sm:p-6 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -373,25 +366,14 @@ export default function PointsTablePage() {
                 </h2>
               </div>
               <p className="text-xs text-[#475569] mt-1">
-                Top 2 teams in each pool qualify for the Championship Knockout Semifinals.
+                Pure Knockout Format • Winners advance through Quarterfinals, Semifinals, 3rd Position Match (Bronze = 5 pts) &amp; Final (Gold = 10 pts, Silver = 8 pts).
               </p>
             </div>
 
-            {/* Pool Selector Pills */}
-            <div className="flex items-center gap-1.5 p-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg self-start sm:self-center">
-              {(["all", "Pool A", "Pool B"] as const).map((pool) => (
-                <button
-                  key={pool}
-                  onClick={() => setSelectedPool(pool)}
-                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${
-                    selectedPool === pool
-                      ? "bg-white text-[#1E3A8A] font-bold shadow-xs border border-slate-200"
-                      : "text-[#475569] hover:text-[#0F172A]"
-                  }`}
-                >
-                  {pool === "all" ? "All Pools" : pool}
-                </button>
-              ))}
+            {/* Knockout Format Summary Pill */}
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-semibold text-[#1E3A8A] self-start sm:self-center shrink-0">
+              <Shield className="w-3.5 h-3.5 text-[#1E3A8A]" />
+              <span>Pure Knockout Bracket</span>
             </div>
           </div>
 
@@ -437,7 +419,6 @@ export default function PointsTablePage() {
                 <tr className="bg-slate-50/80 border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#475569]">
                   <th className="py-3 px-2 sm:px-3.5 text-center w-10 sm:w-14">Rank</th>
                   <th className="py-3 px-2 sm:px-3.5">Department</th>
-                  <th className="py-3 px-2 text-center hidden sm:table-cell">Pool</th>
                   <th className="py-3 px-1.5 sm:px-2.5 text-center font-mono">P</th>
                   <th className="py-3 px-1.5 sm:px-2.5 text-center font-mono text-emerald-700">W</th>
                   <th className="py-3 px-1.5 sm:px-2.5 text-center font-mono text-rose-700">L</th>
@@ -449,17 +430,17 @@ export default function PointsTablePage() {
               <tbody className="divide-y divide-[#E2E8F0]">
                 {displayedLeague.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-[#475569]">
+                    <td colSpan={8} className="py-12 text-center text-[#475569]">
                       <Trophy className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <div className="font-bold text-[#0F172A]">No Standings Recorded Yet</div>
                       <div className="text-xs text-slate-500 mt-0.5">
-                        Matches for {selectedSport.name} ({selectedBracketGender === "boys" ? "Boys" : "Girls"}) have not commenced yet.
+                        Knockout matches for {selectedSport.name} ({selectedBracketGender === "boys" ? "Boys" : "Girls"}) have not commenced yet.
                       </div>
                     </td>
                   </tr>
                 ) : (
                   displayedLeague.map((row, index) => {
-                  const isTopTwo = index < 2;
+                  const isPodiumZone = index < 3;
                   const isPinned = selectedDeptCode === row.department_code;
 
                   return (
@@ -468,15 +449,15 @@ export default function PointsTablePage() {
                       className={`transition-colors ${
                         isPinned
                           ? "bg-[#EFF6FF] border-l-4 border-l-[#1E3A8A] font-semibold"
-                          : isTopTwo
-                          ? "border-l-4 border-l-emerald-500 bg-emerald-50/20 hover:bg-emerald-50/40"
+                          : isPodiumZone
+                          ? "border-l-4 border-l-amber-400 bg-amber-50/15 hover:bg-amber-50/30"
                           : "hover:bg-slate-50/70"
                       }`}
                     >
-                      {/* Rank with qualification badge */}
+                      {/* Rank */}
                       <td className="py-3.5 px-2 sm:px-3.5 text-center font-mono tabular-nums font-bold text-xs">
-                        {isTopTwo ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-xs" title="Qualifying Position">
+                        {isPodiumZone ? (
+                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-100 text-amber-800 font-extrabold text-xs" title="Top 3 Position">
                             {index + 1}
                           </span>
                         ) : (
@@ -496,11 +477,6 @@ export default function PointsTablePage() {
                               <span className="font-extrabold text-[#0F172A] text-sm">
                                 {row.department_code}
                               </span>
-                              {isTopTwo && (
-                                <span className="text-[10px] uppercase font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.2 rounded">
-                                  Q
-                                </span>
-                              )}
                               {isPinned && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase bg-[#1E3A8A] text-white">
                                   <Pin className="w-2.5 h-2.5" /> My Dept
@@ -512,11 +488,6 @@ export default function PointsTablePage() {
                             </span>
                           </div>
                         </div>
-                      </td>
-
-                      {/* Pool */}
-                      <td className="py-3.5 px-2 text-center text-xs font-semibold text-slate-600 hidden sm:table-cell">
-                        {row.pool}
                       </td>
 
                       {/* Played */}
@@ -559,8 +530,8 @@ export default function PointsTablePage() {
           <div className="p-4 bg-slate-50 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#475569]">
             <div className="flex items-center gap-3 flex-wrap">
               <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-emerald-500"></span>
-                <span>Green border = Top 2 Knockout Qualification (Q)</span>
+                <span className="w-3 h-3 rounded-full bg-amber-400"></span>
+                <span>Top 3 = Podium Medal Contenders (Final: Gold/Silver • 3rd Position Match: Bronze)</span>
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-full bg-[#1E3A8A]"></span>
@@ -569,7 +540,7 @@ export default function PointsTablePage() {
             </div>
 
             <span className="text-[11px] text-slate-500">
-              Win = 3 pts • Draw = 1 pt • Loss = 0 pts
+              Gold = 10 pts • Silver = 8 pts • Bronze = 5 pts
             </span>
           </div>
         </section>

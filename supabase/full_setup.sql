@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS matches (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   sport_id TEXT NOT NULL REFERENCES sports(id) ON DELETE CASCADE,
   bracket_gender TEXT NOT NULL CHECK (bracket_gender IN ('boys', 'girls')),
-  stage_label TEXT NOT NULL DEFAULT 'League Match',
+  stage_label TEXT NOT NULL DEFAULT 'Round 1 (Knockout)',
   team_a_id TEXT REFERENCES departments(id) ON DELETE SET NULL,
   team_b_id TEXT REFERENCES departments(id) ON DELETE SET NULL,
   venue TEXT NOT NULL DEFAULT 'Main Campus Ground',

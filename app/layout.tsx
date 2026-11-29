@@ -30,7 +30,7 @@ export default function RootLayout({
           <Suspense fallback={<div className="h-16 bg-white border-b border-[#E2E8F0]" />}>
             <Navbar />
           </Suspense>
-          <main className="flex-1 pb-24 md:pb-10 overflow-x-hidden max-w-full w-full">
+          <main className="flex-1 pb-6 md:pb-10 overflow-x-hidden max-w-full w-full">
             <Suspense fallback={null}>{children}</Suspense>
           </main>
           <Footer />

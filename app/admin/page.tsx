@@ -28,7 +28,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
-import { AITM_SPORTS } from "@/lib/constants/sports";
+import { AITM_SPORTS, KNOCKOUT_STAGES } from "@/lib/constants/sports";
 import { Sport } from "@/types/database";
 import { supabase } from "@/lib/supabase/client";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
@@ -122,7 +122,7 @@ export default function AdminPage() {
   const [fixBracketGender, setFixBracketGender] = useState<"boys" | "girls">("boys");
   const [fixTeamA, setFixTeamA] = useState("CSE");
   const [fixTeamB, setFixTeamB] = useState("ME");
-  const [fixStage, setFixStage] = useState("Pool A");
+  const [fixStage, setFixStage] = useState<string>(KNOCKOUT_STAGES[0]);
   const [fixVenue, setFixVenue] = useState("Main Campus Ground, Pitch #1");
   const [fixDateTime, setFixDateTime] = useState<string>(() => getDefaultLocalDateTime());
   const [fixInitialStatus, setFixInitialStatus] = useState<"scheduled" | "live">("scheduled");
@@ -697,7 +697,7 @@ export default function AdminPage() {
       const baseInsertPayload: Record<string, any> = {
         sport_id: resolvedSportId,
         bracket_gender: fixBracketGender,
-        stage_label: fixStage.trim() || "League Match",
+        stage_label: fixStage.trim() || "Round 1 (Knockout)",
         team_a_id: teamAId,
         team_b_id: teamBId,
         venue: fixVenue.trim() || "Main Campus Ground",
@@ -857,6 +857,42 @@ export default function AdminPage() {
       )
     );
     showSuccess(`Updated ${target.team_a_code} vs ${target.team_b_code} to ${safeOvers} overs.`);
+  };
+
+  // Update knockout stage / round (including 3rd Position Match & Final)
+  const updateMatchStage = async (matchId: string, newStage: string) => {
+    const target = fixturesList.find((m) => m.id === matchId);
+    if (!target || !newStage.trim()) return;
+
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (hasSupabaseUrl && navigator.onLine) {
+      const { error } = await (supabase as any)
+        .from("matches")
+        .update({
+          stage_label: newStage,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", matchId);
+
+      if (error) {
+        showError(`Failed to update match stage: ${error.message}`);
+        return;
+      }
+    }
+
+    setFixturesList((prev) =>
+      prev.map((m) => (m.id === matchId ? { ...m, stage_label: newStage } : m))
+    );
+    await addAuditLog(
+      "UPDATE",
+      "matches",
+      `Changed stage for ${target.team_a_code} vs ${target.team_b_code} (${target.sport_name}) to ${newStage}`,
+      matchId
+    );
+    showSuccess(`Updated ${target.team_a_code} vs ${target.team_b_code} stage to ${newStage}.`);
   };
 
   // Update Cricket Playing XI, (c)/(wk) tags & batting order from Admin console
@@ -1426,17 +1462,21 @@ export default function AdminPage() {
               </div>
 
               <div>
-                <label className="block font-bold text-[#0F172A] mb-1">Stage / Round:</label>
+                <label className="block font-bold text-[#0F172A] mb-1">Knockout Stage / Round:</label>
                 <select
                   value={fixStage}
                   onChange={(e) => setFixStage(e.target.value)}
                   className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
                 >
-                  <option value="Pool A">Pool A</option>
-                  <option value="Pool B">Pool B</option>
-                  <option value="Quarterfinal">Quarterfinal</option>
-                  <option value="Semifinal">Semifinal</option>
-                  <option value="Final">Final</option>
+                  {KNOCKOUT_STAGES.map((stage) => (
+                    <option key={stage} value={stage}>
+                      {stage === "3rd Position Match"
+                        ? "3rd Position Match (Bronze • 5 pts)"
+                        : stage === "Final"
+                        ? "Final (Gold 10 / Silver 8 pts)"
+                        : stage}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1600,7 +1640,28 @@ export default function AdminPage() {
                         <td className="py-3.5 px-4 font-extrabold">
                           {f.team_a_code} vs {f.team_b_code}
                         </td>
-                        <td className="py-3.5 px-3 text-xs text-slate-600">{f.stage_label}</td>
+                        <td className="py-3.5 px-3 text-xs text-slate-600">
+                          <select
+                            value={f.stage_label}
+                            onChange={(e) => updateMatchStage(f.id, e.target.value)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                              f.stage_label === "3rd Position Match"
+                                ? "bg-amber-50 text-amber-800 border-amber-300"
+                                : f.stage_label === "Final"
+                                ? "bg-[#EFF6FF] text-[#1E3A8A] border-blue-200 font-bold"
+                                : "bg-[#F8FAFC] text-slate-700 border-[#E2E8F0]"
+                            }`}
+                          >
+                            {!KNOCKOUT_STAGES.includes(f.stage_label as any) && (
+                              <option value={f.stage_label}>{f.stage_label}</option>
+                            )}
+                            {KNOCKOUT_STAGES.map((stage) => (
+                              <option key={stage} value={stage}>
+                                {stage}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
                         <td className="py-3.5 px-3 text-xs text-slate-600">{f.venue}</td>
                         <td className="py-3.5 px-3 font-mono text-xs text-slate-500">{f.scheduled_at}</td>
                         <td className="py-3.5 px-3 text-center">
@@ -1734,7 +1795,7 @@ export default function AdminPage() {
                   onChange={(e) => setNewSportFormat(e.target.value as any)}
                   className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
                 >
-                  <option value="team_match">Team Match (Pools / League)</option>
+                  <option value="team_match">Team Match (Pure Knockout)</option>
                   <option value="singles_doubles">Singles / Doubles</option>
                   <option value="podium_heat">Podium Heat (Track / Field)</option>
                 </select>
