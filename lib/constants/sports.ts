@@ -377,3 +377,10 @@ export function isFinalStage(stageLabel?: string | null): boolean {
   const normalized = (stageLabel || "").trim().toLowerCase();
   return normalized === "final" || normalized === "finals" || normalized === "grand final";
 }
+
+export function isSportEnabledForBracket(
+  sport: Pick<Sport, "gender_category">,
+  bracket: "boys" | "girls"
+): boolean {
+  return sport.gender_category === bracket || sport.gender_category === "both";
+}

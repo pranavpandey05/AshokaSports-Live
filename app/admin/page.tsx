@@ -28,7 +28,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
-import { AITM_SPORTS, KNOCKOUT_STAGES } from "@/lib/constants/sports";
+import { AITM_SPORTS, KNOCKOUT_STAGES, isSportEnabledForBracket } from "@/lib/constants/sports";
 import { Sport } from "@/types/database";
 import { supabase } from "@/lib/supabase/client";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
@@ -111,6 +111,10 @@ export default function AdminPage() {
 
   // Sports list state (synced with Supabase + AITM_SPORTS fallback)
   const [sportsList, setSportsList] = useState<Sport[]>(AITM_SPORTS);
+  const [sportBracketFilterCategory, setSportBracketFilterCategory] = useState<
+    "all" | "outdoor" | "indoor" | "track" | "field"
+  >("all");
+  const [updatingSportBracketId, setUpdatingSportBracketId] = useState<string | null>(null);
 
   // Fixtures state (empty slate - populated from Supabase or created by Admin)
   const [fixturesList, setFixturesList] = useState<AdminMatchItem[]>([]);
@@ -1092,6 +1096,78 @@ export default function AdminPage() {
     showSuccess(`New event "${newSp.name}" saved to database & official AITM sports calendar!`);
   };
 
+  // Update Sport Bracket Placement (Boys / Girls / Both Common)
+  const updateSportBracket = async (
+    sportId: string,
+    nextGender: "boys" | "girls" | "both"
+  ) => {
+    const targetSport = sportsList.find((s) => s.id === sportId);
+    if (!targetSport || targetSport.gender_category === nextGender) return;
+
+    setUpdatingSportBracketId(sportId);
+    try {
+      const hasSupabaseUrl =
+        process.env.NEXT_PUBLIC_SUPABASE_URL &&
+        process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+      if (hasSupabaseUrl && navigator.onLine) {
+        const { error } = await (supabase as any)
+          .from("sports")
+          .update({
+            gender_category: nextGender,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", sportId);
+
+        if (error) {
+          const msg = (error.message || "").toLowerCase();
+          if (msg.includes("policy") || msg.includes("permission") || msg.includes("rls")) {
+            showError(
+              `Permission denied updating sport brackets: ${error.message}. Run supabase/admin_sport_brackets.sql in Supabase SQL Editor so both Super Admins and Admins can configure brackets.`
+            );
+          } else {
+            showError(`Failed to update bracket placement in Supabase: ${error.message}`);
+          }
+          return;
+        }
+      }
+
+      setSportsList((prev) =>
+        prev.map((s) => (s.id === sportId ? { ...s, gender_category: nextGender } : s))
+      );
+
+      const bracketLabel =
+        nextGender === "both"
+          ? "Both / Common (Boys & Girls)"
+          : nextGender === "boys"
+          ? "Boys Bracket Only"
+          : "Girls Bracket Only";
+
+      await addAuditLog(
+        "UPDATE",
+        "sports",
+        `Updated bracket placement for ${targetSport.name} -> ${bracketLabel}`,
+        sportId
+      );
+      showSuccess(`${targetSport.name} moved to ${bracketLabel}.`);
+    } finally {
+      setUpdatingSportBracketId(null);
+    }
+  };
+
+  const fixtureBracketSports = sportsList.filter((sp) =>
+    isSportEnabledForBracket(sp, fixBracketGender)
+  );
+
+  useEffect(() => {
+    const enabled = sportsList.filter((sp) =>
+      isSportEnabledForBracket(sp, fixBracketGender)
+    );
+    if (enabled.length > 0 && !enabled.some((sp) => sp.name === fixSportName)) {
+      setFixSportName(enabled[0].name);
+    }
+  }, [fixBracketGender, sportsList, fixSportName]);
+
   // Save Podium results handler (Consistent 10 / 8 / 5 points across all sports)
   const handleSavePodium = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1346,7 +1422,7 @@ export default function AdminPage() {
           }`}
         >
           <Plus className="w-4 h-4" />
-          <span>Add New Sport Event</span>
+          <span>Sports &amp; Bracket Rules</span>
         </button>
 
         <button
@@ -1405,21 +1481,6 @@ export default function AdminPage() {
 
             <form onSubmit={handleCreateFixture} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
               <div>
-                <label className="block font-bold text-[#0F172A] mb-1">Sport Event:</label>
-                <select
-                  value={fixSportName}
-                  onChange={(e) => setFixSportName(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
-                >
-                  {sportsList.map((sp) => (
-                    <option key={sp.id} value={sp.name}>
-                      {sp.name} ({sp.category_group.toUpperCase()})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
                 <label className="block font-bold text-[#0F172A] mb-1">Bracket Gender:</label>
                 <select
                   value={fixBracketGender}
@@ -1428,6 +1489,21 @@ export default function AdminPage() {
                 >
                   <option value="boys">Boys Bracket</option>
                   <option value="girls">Girls Bracket</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Sport Event:</label>
+                <select
+                  value={fixSportName}
+                  onChange={(e) => setFixSportName(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  {(fixtureBracketSports.length > 0 ? fixtureBracketSports : sportsList).map((sp) => (
+                    <option key={sp.id} value={sp.name}>
+                      {sp.name} ({sp.category_group.toUpperCase()})
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1735,17 +1811,136 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* TAB 2: ADD NEW SPORT EVENT */}
+      {/* TAB 2: SPORTS & BRACKET RULES + ADD SPORT EVENT */}
       {activeTab === "add_sport" && (
-        <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-6">
-          <div className="pb-4 border-b border-slate-100">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
-              Register New Sport / Event in AITM Database
-            </h2>
-            <p className="text-xs text-[#475569] mt-0.5">
-              Specify explicit gender categories, scoring points, squad limits, and official rule summaries.
-            </p>
-          </div>
+        <div className="space-y-6">
+          {/* Sport Bracket Placement Control Panel */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
+                  Bracket Placement Manager (Boys / Girls / Common)
+                </h2>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  Configure which tournament brackets each sport appears in across Points Table, Fixtures, and Match Scheduling.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap text-[11px] font-bold">
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                  Boys Enabled: {sportsList.filter((s) => isSportEnabledForBracket(s, "boys")).length}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                  Girls Enabled: {sportsList.filter((s) => isSportEnabledForBracket(s, "girls")).length}
+                </span>
+              </div>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {(
+                [
+                  { id: "all", label: "All Events" },
+                  { id: "outdoor", label: "Outdoor" },
+                  { id: "indoor", label: "Indoor" },
+                  { id: "track", label: "Track" },
+                  { id: "field", label: "Field" },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSportBracketFilterCategory(cat.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+                    sportBracketFilterCategory === cat.id
+                      ? "bg-[#1E3A8A] text-white shadow-xs"
+                      : "bg-[#F8FAFC] text-[#475569] hover:bg-slate-100 border border-[#E2E8F0]"
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Sports Bracket Matrix */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {sportsList
+                .filter(
+                  (s) =>
+                    sportBracketFilterCategory === "all" ||
+                    s.category_group === sportBracketFilterCategory
+                )
+                .map((sp) => {
+                  const isUpdating = updatingSportBracketId === sp.id;
+                  return (
+                    <div
+                      key={sp.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-[#0F172A] truncate">
+                          {sp.name}
+                        </div>
+                        <div className="text-[11px] text-[#475569] uppercase tracking-wide">
+                          {sp.category_group} •{" "}
+                          {sp.format_type === "podium_heat" ? "Podium Heat" : "Knockout"}
+                        </div>
+                      </div>
+
+                      <div className="inline-flex p-1 bg-white border border-[#E2E8F0] rounded-lg shrink-0 self-start sm:self-center">
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => updateSportBracket(sp.id, "boys")}
+                          className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all ${
+                            sp.gender_category === "boys"
+                              ? "bg-blue-600 text-white shadow-xs"
+                              : "text-[#475569] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          Boys Bracket
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => updateSportBracket(sp.id, "both")}
+                          className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all ${
+                            sp.gender_category === "both"
+                              ? "bg-[#1E3A8A] text-white shadow-xs"
+                              : "text-[#475569] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          Both / Common
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => updateSportBracket(sp.id, "girls")}
+                          className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all ${
+                            sp.gender_category === "girls"
+                              ? "bg-rose-600 text-white shadow-xs"
+                              : "text-[#475569] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          Girls Bracket
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </section>
+
+          {/* Register New Sport Form */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-6">
+            <div className="pb-4 border-b border-slate-100">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
+                Register New Sport / Event in AITM Database
+              </h2>
+              <p className="text-xs text-[#475569] mt-0.5">
+                Specify bracket placement, scoring points, squad limits, and official rule summaries.
+              </p>
+            </div>
 
           <form onSubmit={handleAddSport} className="space-y-6 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1782,9 +1977,9 @@ export default function AdminPage() {
                   onChange={(e) => setNewSportGender(e.target.value as any)}
                   className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
                 >
-                  <option value="both">Both (Boys & Girls Brackets)</option>
-                  <option value="boys">Boys Only (Brochure Locked)</option>
-                  <option value="girls">Girls Only (Brochure Locked)</option>
+                  <option value="both">Both / Common (Boys &amp; Girls Brackets)</option>
+                  <option value="boys">Boys Bracket Only</option>
+                  <option value="girls">Girls Bracket Only</option>
                 </select>
               </div>
 
@@ -1894,6 +2089,7 @@ export default function AdminPage() {
             </button>
           </form>
         </section>
+        </div>
       )}
 
       {/* TAB 3: PODIUM RESULTS ENTRY */}

@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useDepartment } from "@/context/DepartmentContext";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
-import { AITM_SPORTS, isFinalStage, isThirdPositionStage } from "@/lib/constants/sports";
+import { AITM_SPORTS, isFinalStage, isSportEnabledForBracket, isThirdPositionStage } from "@/lib/constants/sports";
 import { supabase } from "@/lib/supabase/client";
 import {
   getMatchSummaryDetail,
@@ -233,6 +233,11 @@ export default function FixturesPage() {
             { event: "*", schema: "public", table: "matches" },
             () => loadFixtures()
           )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "sports" },
+            () => loadSportsOptions()
+          )
           .subscribe();
       }
     } catch {}
@@ -245,6 +250,20 @@ export default function FixturesPage() {
       }
     };
   }, []);
+
+  const bracketSportsOptions =
+    genderFilter === "all"
+      ? sportsOptions
+      : sportsOptions.filter((sport) => isSportEnabledForBracket(sport, genderFilter));
+
+  useEffect(() => {
+    if (
+      sportFilter !== "all" &&
+      !bracketSportsOptions.some((sport) => sport.id === sportFilter)
+    ) {
+      setSportFilter("all");
+    }
+  }, [genderFilter, sportFilter, bracketSportsOptions]);
 
   // Filter pipeline
   const filteredFixtures = fixtures.filter((item) => {
@@ -402,7 +421,7 @@ export default function FixturesPage() {
               className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
             >
               <option value="all">All Sports Events</option>
-              {sportsOptions.map((sport) => (
+              {bracketSportsOptions.map((sport) => (
                 <option key={sport.id} value={sport.id}>
                   {sport.name} ({sport.category_group.toUpperCase()})
                 </option>

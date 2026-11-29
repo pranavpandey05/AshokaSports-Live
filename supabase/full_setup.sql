@@ -749,11 +749,12 @@ CREATE POLICY "Super admins manage departments"
   WITH CHECK (public.is_super_admin());
 
 DROP POLICY IF EXISTS "Super admins manage sports" ON sports;
-CREATE POLICY "Super admins manage sports"
+DROP POLICY IF EXISTS "Admins manage sports" ON sports;
+CREATE POLICY "Admins manage sports"
   ON sports FOR ALL
   TO authenticated
-  USING (public.is_super_admin())
-  WITH CHECK (public.is_super_admin());
+  USING (public.is_admin_or_above())
+  WITH CHECK (public.is_admin_or_above());
 
 DROP POLICY IF EXISTS "Super admins manage tournament groups" ON tournament_groups;
 CREATE POLICY "Super admins manage tournament groups"
