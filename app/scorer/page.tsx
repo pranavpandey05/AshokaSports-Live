@@ -21,6 +21,7 @@ import {
   Save,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
+import { propagateMatchProgression } from "@/lib/utils/knockoutBracket";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
 import { CricketScorerPanel } from "@/components/scorer/CricketScorerPanel";
@@ -610,6 +611,21 @@ export default function ScorerPage() {
           .from("matches")
           .update(lockPayload)
           .eq("id", activeMatch.id);
+
+        if (resolvedWinnerId) {
+          const resolvedLoserId =
+            resolvedWinnerId === activeMatch.team_a_id
+              ? activeMatch.team_b_id
+              : resolvedWinnerId === activeMatch.team_b_id
+              ? activeMatch.team_a_id
+              : null;
+          await propagateMatchProgression(
+            supabase,
+            activeMatch.id,
+            resolvedWinnerId,
+            resolvedLoserId
+          );
+        }
       } catch (err) {
         console.error("Lock match network error:", err);
       }

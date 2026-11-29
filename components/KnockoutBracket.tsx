@@ -21,11 +21,14 @@ interface BracketMatch {
   id: string;
   stage_label: string;
   status: "scheduled" | "live" | "completed";
-  team_a_score: number | null;
-  team_b_score: number | null;
+  team_a_id?: string | null;
+  team_b_id?: string | null;
+  team_a_score: string | number | null;
+  team_b_score: string | number | null;
   winner_id: string | null;
   scheduled_at: string | null;
   result_note: string | null;
+  match_state?: any;
   team_a: {
     short_code: string;
     name: string;
@@ -76,7 +79,29 @@ function stageIndex(label: string): number {
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
 
-function StatusBadge({ status }: { status: BracketMatch["status"] }) {
+function StatusBadge({
+  status,
+  isBye,
+  isWalkover,
+}: {
+  status: BracketMatch["status"];
+  isBye?: boolean;
+  isWalkover?: boolean;
+}) {
+  if (isBye) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+        BYE
+      </span>
+    );
+  }
+  if (isWalkover) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+        W/O
+      </span>
+    );
+  }
   if (status === "live") {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500 text-white">
@@ -112,12 +137,28 @@ function MatchCard({ match }: { match: BracketMatch }) {
   const isFinal = isFinalStage(match.stage_label);
   const is3rd = isThirdPositionStage(match.stage_label);
 
+  const isBye =
+    Boolean(match.match_state?.bracket?.isBye) ||
+    match.team_a_score === "BYE" ||
+    match.team_b_score === "BYE" ||
+    (match.result_note || "").toUpperCase().includes("BYE");
+
+  const isWalkover =
+    Boolean(match.match_state?.bracket?.isWalkover) ||
+    match.team_a_score === "W/O" ||
+    match.team_b_score === "W/O" ||
+    (match.result_note || "").toUpperCase().includes("WALKOVER") ||
+    (match.result_note || "").includes("W/O");
+
   const teamA = match.team_a;
   const teamB = match.team_b;
   const winnerCode = match.winner?.short_code;
 
   const teamAWon = isDone && winnerCode && winnerCode === teamA?.short_code;
   const teamBWon = isDone && winnerCode && winnerCode === teamB?.short_code;
+
+  const teamALabel = teamA?.short_code ?? (isBye ? "BYE" : "TBD");
+  const teamBLabel = teamB?.short_code ?? (isBye ? "BYE" : "TBD");
 
   const stageBadgeClass = isFinal
     ? "bg-blue-600 text-white"
@@ -131,6 +172,10 @@ function MatchCard({ match }: { match: BracketMatch }) {
       className={`block rounded-xl border shadow-xs transition-all hover:shadow-md hover:-translate-y-0.5 group ${
         isLive
           ? "border-red-300 bg-red-50/60 ring-1 ring-red-300/40"
+          : isBye
+          ? "border-indigo-200 bg-indigo-50/30"
+          : isWalkover
+          ? "border-amber-200 bg-amber-50/30"
           : isDone
           ? "border-emerald-200 bg-emerald-50/30"
           : "border-slate-200 bg-white"
@@ -143,6 +188,8 @@ function MatchCard({ match }: { match: BracketMatch }) {
             ? "bg-blue-600/10 border-b border-blue-200"
             : is3rd
             ? "bg-amber-500/10 border-b border-amber-200"
+            : isBye
+            ? "bg-indigo-500/10 border-b border-indigo-200"
             : "bg-slate-50 border-b border-slate-100"
         }`}
       >
@@ -151,7 +198,7 @@ function MatchCard({ match }: { match: BracketMatch }) {
         >
           {match.stage_label}
         </span>
-        <StatusBadge status={match.status} />
+        <StatusBadge status={match.status} isBye={isBye} isWalkover={isWalkover} />
       </div>
 
       {/* Teams */}
@@ -159,20 +206,24 @@ function MatchCard({ match }: { match: BracketMatch }) {
         {/* Team A */}
         <div
           className={`flex items-center justify-between gap-2 ${
-            teamAWon ? "opacity-100" : isDone && !teamAWon ? "opacity-40" : ""
+            teamAWon ? "opacity-100" : isDone && !teamAWon ? "opacity-45" : ""
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
-              style={{ backgroundColor: teamA?.badge_color || "#94a3b8" }}
+              style={{ backgroundColor: teamA?.badge_color || "#cbd5e1" }}
             />
             <span
               className={`text-sm truncate ${
-                teamAWon ? "font-extrabold text-[#0F172A]" : "font-semibold text-[#334155]"
+                !teamA && isBye
+                  ? "italic font-semibold text-indigo-500"
+                  : teamAWon
+                  ? "font-extrabold text-[#0F172A]"
+                  : "font-semibold text-[#334155]"
               }`}
             >
-              {teamA?.short_code ?? "TBD"}
+              {teamALabel}
             </span>
             {teamAWon && (
               <Trophy className="w-3 h-3 text-amber-500 shrink-0" />
@@ -197,20 +248,24 @@ function MatchCard({ match }: { match: BracketMatch }) {
         {/* Team B */}
         <div
           className={`flex items-center justify-between gap-2 ${
-            teamBWon ? "opacity-100" : isDone && !teamBWon ? "opacity-40" : ""
+            teamBWon ? "opacity-100" : isDone && !teamBWon ? "opacity-45" : ""
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
-              style={{ backgroundColor: teamB?.badge_color || "#94a3b8" }}
+              style={{ backgroundColor: teamB?.badge_color || "#cbd5e1" }}
             />
             <span
               className={`text-sm truncate ${
-                teamBWon ? "font-extrabold text-[#0F172A]" : "font-semibold text-[#334155]"
+                !teamB && isBye
+                  ? "italic font-semibold text-indigo-500"
+                  : teamBWon
+                  ? "font-extrabold text-[#0F172A]"
+                  : "font-semibold text-[#334155]"
               }`}
             >
-              {teamB?.short_code ?? "TBD"}
+              {teamBLabel}
             </span>
             {teamBWon && (
               <Trophy className="w-3 h-3 text-amber-500 shrink-0" />
@@ -226,10 +281,17 @@ function MatchCard({ match }: { match: BracketMatch }) {
         </div>
       </div>
 
-      {/* Result note */}
-      {match.result_note && isDone && (
-        <div className="px-3 pb-2 text-[10px] text-slate-500 italic truncate">
-          {match.result_note}
+      {/* Result / BYE / Walkover note */}
+      {(match.result_note || isBye || isWalkover) && isDone && (
+        <div
+          className={`px-3 pb-2 text-[10px] italic truncate ${
+            isBye ? "text-indigo-700 font-semibold" : isWalkover ? "text-amber-800 font-semibold" : "text-slate-500"
+          }`}
+        >
+          {match.result_note ||
+            (isBye
+              ? `${winnerCode || "Team"} auto-advanced (BYE)`
+              : `${winnerCode || "Team"} won by Walkover (W/O)`)}
         </div>
       )}
 
@@ -374,7 +436,7 @@ export function KnockoutBracket({ sportId, sportName, bracketGender }: KnockoutB
       const { data: matchData } = await supabase
         .from("matches")
         .select(
-          `id, stage_label, status, team_a_score, team_b_score, winner_id, scheduled_at, result_note,
+          `id, stage_label, status, team_a_id, team_b_id, team_a_score, team_b_score, winner_id, scheduled_at, result_note, match_state,
            team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
            team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color),
            winner:departments!matches_winner_id_fkey(short_code)`
