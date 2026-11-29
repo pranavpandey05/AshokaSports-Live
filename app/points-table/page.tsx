@@ -7,32 +7,16 @@ import {
   Shield,
   Medal,
   Award,
-  Pin,
   ChevronRight,
-  Info,
-  CheckCircle2,
-  User,
-  Clock,
-  Sparkles,
 } from "lucide-react";
 import { useDepartment } from "@/context/DepartmentContext";
 import { SportGenderFilter } from "@/components/SportGenderFilter";
+import { KnockoutBracket } from "@/components/KnockoutBracket";
 import { AITM_SPORTS } from "@/lib/constants/sports";
 import { Sport } from "@/types/database";
 import { supabase } from "@/lib/supabase/client";
 
-interface LeaguePointsItem {
-  id: string;
-  department_code: string;
-  department_name: string;
-  badge_color: string;
-  played: number;
-  won: number;
-  lost: number;
-  drawn: number;
-  score_diff: string | number; // NRR or Goal Difference
-  points: number;
-}
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PodiumItem {
   position: 1 | 2 | 3;
@@ -47,26 +31,28 @@ interface PodiumItem {
   performance_mark: string;
 }
 
-// Fallback knockout standings data (empty slate)
-const FALLBACK_LEAGUE_STANDINGS: LeaguePointsItem[] = [];
+// ─── Fallbacks ────────────────────────────────────────────────────────────────
 
-// Fallback podium results for track/field/heat events (empty slate)
 const FALLBACK_PODIUM_RESULTS: Record<"boys" | "girls", PodiumItem[]> = {
   boys: [],
   girls: [],
 };
 
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
 export default function PointsTablePage() {
   const { selectedDeptCode } = useDepartment();
   const [selectedSport, setSelectedSport] = useState<Sport>(AITM_SPORTS[0]);
   const [selectedBracketGender, setSelectedBracketGender] = useState<"boys" | "girls">("boys");
-  const [leagueStandings, setLeagueStandings] = useState<LeaguePointsItem[]>(FALLBACK_LEAGUE_STANDINGS);
   const [podiumWinners, setPodiumWinners] = useState<PodiumItem[]>(FALLBACK_PODIUM_RESULTS.boys);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Sync data whenever sport or gender changes
+  // Suppress unused-variable lint: selectedDeptCode used for dept pin in podium view
+  void selectedDeptCode;
+
+  // Fetch podium results whenever sport / bracket gender changes
   useEffect(() => {
-    async function loadData() {
+    async function loadPodium() {
       setIsLoading(true);
       try {
         const hasSupabaseUrl =
@@ -74,7 +60,6 @@ export default function PointsTablePage() {
           process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
         if (hasSupabaseUrl) {
-          // Fetch podium results if available for this sport & bracket gender
           const { data: podiumData } = await supabase
             .from("podium_results")
             .select(`
@@ -85,12 +70,14 @@ export default function PointsTablePage() {
               player:players(id, full_name, roll_no),
               department:departments(short_code, name, badge_color)
             `)
-            .or(`sport_id.eq.${selectedSport.id},sport_id.eq.${selectedSport.name.toLowerCase()}`)
+            .or(
+              `sport_id.eq.${selectedSport.id},sport_id.eq.${selectedSport.name.toLowerCase()}`
+            )
             .eq("bracket_gender", selectedBracketGender)
             .order("position", { ascending: true });
 
           if (podiumData && podiumData.length > 0) {
-            const mapped: PodiumItem[] = podiumData.map((d: any) => ({
+            const mapped: PodiumItem[] = (podiumData as any[]).map((d) => ({
               position: d.position,
               medal: d.position === 1 ? "Gold" : d.position === 2 ? "Silver" : "Bronze",
               pts: d.awarded_pts || (d.position === 1 ? 10 : d.position === 2 ? 8 : 5),
@@ -106,60 +93,20 @@ export default function PointsTablePage() {
           } else {
             setPodiumWinners([]);
           }
-
-          if (selectedSport.format_type !== "podium_heat") {
-            // League standings for team sports
-            const { data } = await supabase
-              .from("points_table")
-              .select(`
-                id,
-                played,
-                won,
-                lost,
-                drawn,
-                score_diff,
-                total_points,
-                department:departments(short_code, name, badge_color)
-              `)
-              .eq("sport_id", selectedSport.id)
-              .eq("bracket_gender", selectedBracketGender)
-              .order("total_points", { ascending: false })
-              .order("score_diff", { ascending: false });
-
-            if (data && data.length > 0) {
-              const mapped: LeaguePointsItem[] = data.map((d: any) => ({
-                id: d.id,
-                department_code: d.department?.short_code || "AITM",
-                department_name: d.department?.name || "Department",
-                badge_color: d.department?.badge_color || "#1E3A8A",
-                played: d.played,
-                won: d.won,
-                lost: d.lost,
-                drawn: d.drawn,
-                score_diff: d.score_diff > 0 ? `+${d.score_diff}` : `${d.score_diff}`,
-                points: d.total_points,
-              }));
-              setLeagueStandings(mapped);
-            } else {
-              setLeagueStandings([]);
-            }
-          }
         } else {
           setPodiumWinners([]);
-          setLeagueStandings([]);
         }
       } catch {
-        setLeagueStandings([]);
         setPodiumWinners([]);
       } finally {
         setIsLoading(false);
       }
     }
 
-    loadData();
+    loadPodium();
 
-    // Supabase Realtime subscriptions on points_table, podium_results, and departments
-    let channel: any = null;
+    // Realtime on podium_results and departments
+    let channel: ReturnType<typeof supabase.channel> | null = null;
     try {
       const hasSupabaseUrl =
         process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -167,21 +114,12 @@ export default function PointsTablePage() {
 
       if (hasSupabaseUrl) {
         channel = supabase
-          .channel(`points-table-sync-${selectedSport.id}-${selectedBracketGender}`)
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "points_table" },
-            () => loadData()
+          .channel(`points-podium-${selectedSport.id}-${selectedBracketGender}`)
+          .on("postgres_changes", { event: "*", schema: "public", table: "podium_results" }, () =>
+            loadPodium()
           )
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "podium_results" },
-            () => loadData()
-          )
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "departments" },
-            () => loadData()
+          .on("postgres_changes", { event: "*", schema: "public", table: "departments" }, () =>
+            loadPodium()
           )
           .subscribe();
       }
@@ -197,7 +135,6 @@ export default function PointsTablePage() {
   }, [selectedSport, selectedBracketGender]);
 
   const isPodiumFormat = selectedSport.format_type === "podium_heat";
-  const displayedLeague = leagueStandings;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -209,10 +146,10 @@ export default function PointsTablePage() {
             Ashoka Sports Club • Session 2026–27
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0F172A] tracking-tight">
-            Gender-Specific Points Table & Standings
+            Knockout Brackets &amp; Standings
           </h1>
           <p className="text-xs sm:text-sm text-[#475569] mt-1">
-            Strict gender isolation ensures Boys and Girls brackets and medal tallies are maintained independently.
+            Pure Knockout format • Gender-isolated brackets • Medal tallies updated in real time.
           </p>
         </div>
 
@@ -230,9 +167,9 @@ export default function PointsTablePage() {
         onSelectBracketGender={setSelectedBracketGender}
       />
 
-      {/* Main Content: Either League Standings OR Podium Winners */}
+      {/* Main Content */}
       {isPodiumFormat ? (
-        /* Podium Winners Presentation (Track & Field / Tug of War) */
+        /* ── Track & Field / Podium Heat view ── */
         <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8F0]">
             <div>
@@ -255,12 +192,16 @@ export default function PointsTablePage() {
           </div>
 
           {/* 3-Column Podium Cards */}
-          {podiumWinners.length === 0 ? (
+          {isLoading ? (
+            <div className="py-8 text-center text-sm text-slate-400">Loading podium…</div>
+          ) : podiumWinners.length === 0 ? (
             <div className="bg-[#F8FAFC] rounded-xl border border-dashed border-[#CBD5E1] p-10 text-center">
               <Medal className="w-10 h-10 text-slate-300 mx-auto mb-2" />
               <h3 className="text-sm font-bold text-[#0F172A]">No Podium Results Yet</h3>
               <p className="text-xs text-[#475569] mt-1 max-w-sm mx-auto">
-                Official medal positions for {selectedSport.name} ({selectedBracketGender === "boys" ? "Boys" : "Girls"}) will appear here once finals conclude.
+                Official medal positions for {selectedSport.name} (
+                {selectedBracketGender === "boys" ? "Boys" : "Girls"}) will appear here once finals
+                conclude.
               </p>
             </div>
           ) : (
@@ -352,198 +293,12 @@ export default function PointsTablePage() {
           )}
         </section>
       ) : (
-        /* Team Knockout Standings */
-        <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
-          {/* Table Header Controls */}
-          <div className="p-5 sm:p-6 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="p-1 rounded-md bg-[#1E3A8A]/10 text-[#1E3A8A]">
-                  <Trophy className="w-4 h-4" />
-                </span>
-                <h2 className="text-lg font-bold text-[#0F172A]">
-                  {selectedSport.name} ({selectedBracketGender === "boys" ? "Boys" : "Girls"} Bracket) Standings
-                </h2>
-              </div>
-              <p className="text-xs text-[#475569] mt-1">
-                Pure Knockout Format • Winners advance through Quarterfinals, Semifinals, 3rd Position Match (Bronze = 5 pts) &amp; Final (Gold = 10 pts, Silver = 8 pts).
-              </p>
-            </div>
-
-            {/* Knockout Format Summary Pill */}
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-semibold text-[#1E3A8A] self-start sm:self-center shrink-0">
-              <Shield className="w-3.5 h-3.5 text-[#1E3A8A]" />
-              <span>Pure Knockout Bracket</span>
-            </div>
-          </div>
-
-          {/* If finals conclude and medalists are recorded for team sports (e.g. Football, Cricket) */}
-          {podiumWinners.length > 0 && (
-            <div className="p-4 sm:p-5 bg-amber-50/50 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Medal className="w-5 h-5 text-amber-600 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-sm text-[#0F172A]">
-                    {selectedSport.name} ({selectedBracketGender === "boys" ? "Boys" : "Girls"}) Championship Podium
-                  </div>
-                  <div className="text-xs text-[#475569]">
-                    Official tournament podium: Gold (10 pts), Silver (8 pts), Bronze (5 pts).
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                {podiumWinners.map((pw) => (
-                  <span
-                    key={pw.position}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-                      pw.position === 1
-                        ? "bg-amber-100 text-amber-900 border-amber-300"
-                        : pw.position === 2
-                        ? "bg-slate-100 text-slate-800 border-slate-300"
-                        : "bg-orange-100 text-orange-900 border-orange-300"
-                    }`}
-                  >
-                    <span>{pw.position === 1 ? "🥇 1st" : pw.position === 2 ? "🥈 2nd" : "🥉 3rd"}</span>
-                    <span>{pw.department_code}</span>
-                    <span className="font-mono opacity-80">(+{pw.pts} pts)</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* High Contrast Light Mode Points Table */}
-          <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="bg-slate-50/80 border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#475569]">
-                  <th className="py-3 px-2 sm:px-3.5 text-center w-10 sm:w-14">Rank</th>
-                  <th className="py-3 px-2 sm:px-3.5">Department</th>
-                  <th className="py-3 px-1.5 sm:px-2.5 text-center font-mono">P</th>
-                  <th className="py-3 px-1.5 sm:px-2.5 text-center font-mono text-emerald-700">W</th>
-                  <th className="py-3 px-1.5 sm:px-2.5 text-center font-mono text-rose-700">L</th>
-                  <th className="py-3 px-2 text-center font-mono text-slate-600 hidden sm:table-cell">D</th>
-                  <th className="py-3 px-2 sm:px-3 text-right font-mono hidden xs:table-cell">NRR / GD</th>
-                  <th className="py-3 px-3 sm:px-4 text-right font-extrabold text-[#1E3A8A] font-mono">Pts</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {displayedLeague.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-[#475569]">
-                      <Trophy className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                      <div className="font-bold text-[#0F172A]">No Standings Recorded Yet</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        Knockout matches for {selectedSport.name} ({selectedBracketGender === "boys" ? "Boys" : "Girls"}) have not commenced yet.
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  displayedLeague.map((row, index) => {
-                  const isPodiumZone = index < 3;
-                  const isPinned = selectedDeptCode === row.department_code;
-
-                  return (
-                    <tr
-                      key={row.id}
-                      className={`transition-colors ${
-                        isPinned
-                          ? "bg-[#EFF6FF] border-l-4 border-l-[#1E3A8A] font-semibold"
-                          : isPodiumZone
-                          ? "border-l-4 border-l-amber-400 bg-amber-50/15 hover:bg-amber-50/30"
-                          : "hover:bg-slate-50/70"
-                      }`}
-                    >
-                      {/* Rank */}
-                      <td className="py-3.5 px-2 sm:px-3.5 text-center font-mono tabular-nums font-bold text-xs">
-                        {isPodiumZone ? (
-                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-100 text-amber-800 font-extrabold text-xs" title="Top 3 Position">
-                            {index + 1}
-                          </span>
-                        ) : (
-                          <span className="text-slate-500">#{index + 1}</span>
-                        )}
-                      </td>
-
-                      {/* Department */}
-                      <td className="py-3.5 px-2 sm:px-3.5">
-                        <div className="flex items-center gap-2 sm:gap-2.5">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
-                            style={{ backgroundColor: row.badge_color }}
-                          ></span>
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-extrabold text-[#0F172A] text-sm">
-                                {row.department_code}
-                              </span>
-                              {isPinned && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold uppercase bg-[#1E3A8A] text-white">
-                                  <Pin className="w-2.5 h-2.5" /> My Dept
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-xs text-[#475569] hidden sm:inline">
-                              {row.department_name}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Played */}
-                      <td className="py-3.5 px-1.5 sm:px-2.5 text-center font-mono tabular-nums font-medium text-slate-700">
-                        {row.played}
-                      </td>
-
-                      {/* Won */}
-                      <td className="py-3.5 px-1.5 sm:px-2.5 text-center font-mono tabular-nums font-bold text-emerald-700">
-                        {row.won}
-                      </td>
-
-                      {/* Lost */}
-                      <td className="py-3.5 px-1.5 sm:px-2.5 text-center font-mono tabular-nums font-bold text-rose-700">
-                        {row.lost}
-                      </td>
-
-                      {/* Drawn */}
-                      <td className="py-3.5 px-2 text-center font-mono tabular-nums font-medium text-slate-600 hidden sm:table-cell">
-                        {row.drawn}
-                      </td>
-
-                      {/* Score Diff / NRR */}
-                      <td className="py-3.5 px-2 sm:px-3 text-right font-mono tabular-nums text-xs text-slate-600 hidden xs:table-cell">
-                        {row.score_diff}
-                      </td>
-
-                      {/* Points */}
-                      <td className="py-3.5 px-3 sm:px-4 text-right font-mono tabular-nums font-extrabold text-base text-[#1E3A8A]">
-                        {row.points}
-                      </td>
-                    </tr>
-                  );
-                }))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Table Legend */}
-          <div className="p-4 bg-slate-50 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#475569]">
-            <div className="flex items-center gap-3 flex-wrap">
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-amber-400"></span>
-                <span>Top 3 = Podium Medal Contenders (Final: Gold/Silver • 3rd Position Match: Bronze)</span>
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#1E3A8A]"></span>
-                <span>Blue row = Pinned "My Department"</span>
-              </span>
-            </div>
-
-            <span className="text-[11px] text-slate-500">
-              Gold = 10 pts • Silver = 8 pts • Bronze = 5 pts
-            </span>
-          </div>
-        </section>
+        /* ── Knockout Bracket Tree (all team sports) ── */
+        <KnockoutBracket
+          sportId={selectedSport.id}
+          sportName={selectedSport.name}
+          bracketGender={selectedBracketGender}
+        />
       )}
     </div>
   );
