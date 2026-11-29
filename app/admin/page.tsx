@@ -33,12 +33,14 @@ import { Sport } from "@/types/database";
 import { supabase } from "@/lib/supabase/client";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
 import {
+  CricketMatchState,
   createInitialCricketState,
   createInitialKabaddiState,
   normalizeSportKey,
   parseCricketState,
   isMissingMatchColumnError,
 } from "@/lib/scoring/sportState";
+import { CricketSquadManager } from "@/components/scorer/CricketSquadManager";
 
 export interface OfficialRoleItem {
   id: string;
@@ -125,6 +127,7 @@ export default function AdminPage() {
   const [fixDateTime, setFixDateTime] = useState<string>(() => getDefaultLocalDateTime());
   const [fixInitialStatus, setFixInitialStatus] = useState<"scheduled" | "live">("scheduled");
   const [fixTotalOvers, setFixTotalOvers] = useState<number>(10);
+  const [squadEditorMatchId, setSquadEditorMatchId] = useState<string | null>(null);
 
   // Add Sport Form state
   const [newSportName, setNewSportName] = useState("");
@@ -854,6 +857,43 @@ export default function AdminPage() {
       )
     );
     showSuccess(`Updated ${target.team_a_code} vs ${target.team_b_code} to ${safeOvers} overs.`);
+  };
+
+  // Update Cricket Playing XI, (c)/(wk) tags & batting order from Admin console
+  const handleAdminCricketSquadUpdate = async (
+    matchId: string,
+    nextState: CricketMatchState,
+    actionDetail: string
+  ) => {
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (hasSupabaseUrl && navigator.onLine) {
+      const { error } = await (supabase as any)
+        .from("matches")
+        .update({
+          match_state: nextState,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", matchId);
+
+      if (error) {
+        if (isMissingMatchColumnError(error)) {
+          showError(
+            "Please run supabase/sport_specific_scoring.sql in Supabase SQL Editor to persist Cricket Playing XI state."
+          );
+        } else {
+          showError(`Failed to update Cricket squad: ${error.message}`);
+        }
+        return;
+      }
+    }
+
+    setFixturesList((prev) =>
+      prev.map((m) => (m.id === matchId ? { ...m, match_state: nextState } : m))
+    );
+    showSuccess(actionDetail);
   };
 
   // Toggle lock state of fixture & sync with database
@@ -1587,6 +1627,16 @@ export default function AdminPage() {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5">
+                            {normalizeSportKey(f.sport_name) === "cricket" && (
+                              <button
+                                onClick={() => setSquadEditorMatchId(f.id)}
+                                className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border border-blue-200 text-xs font-bold transition-colors inline-flex items-center gap-1"
+                                title="Manage Playing XI, Captain (c) & Wicketkeeper (wk)"
+                              >
+                                <Users className="w-3 h-3" />
+                                <span>XI / (c)</span>
+                              </button>
+                            )}
                             {f.is_locked ? (
                               <button
                                 onClick={() => toggleMatchLock(f.id)}
@@ -2325,6 +2375,52 @@ export default function AdminPage() {
           )}
         </section>
       )}
+      {/* CRICKET PLAYING XI & CAPTAIN/WK MANAGER MODAL */}
+      {squadEditorMatchId && (() => {
+        const target = fixturesList.find((m) => m.id === squadEditorMatchId);
+        if (!target) return null;
+        const metaA = AITM_DEPARTMENTS.find((d) => d.code === target.team_a_code);
+        const metaB = AITM_DEPARTMENTS.find((d) => d.code === target.team_b_code);
+        const cState = parseCricketState(target.match_state, undefined, undefined, target.total_overs);
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 max-w-4xl w-full shadow-2xl space-y-5 my-8">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div>
+                  <h3 className="font-extrabold text-base text-[#0F172A]">
+                    Cricket Playing XI, (c)/(wk) &amp; Batting Order — {target.team_a_code} vs{" "}
+                    {target.team_b_code}
+                  </h3>
+                  <p className="text-xs text-[#475569] mt-0.5">
+                    {target.stage_label} • {cState.totalOvers} Overs Match • Changes sync live to Scorer &amp; Scorecard.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSquadEditorMatchId(null)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-[#0F172A]"
+                >
+                  Done
+                </button>
+              </div>
+
+              <CricketSquadManager
+                teamACode={target.team_a_code}
+                teamAName={metaA?.name || target.team_a_code}
+                teamAColor={metaA?.color || "#1E3A8A"}
+                teamBCode={target.team_b_code}
+                teamBName={metaB?.name || target.team_b_code}
+                teamBColor={metaB?.color || "#DC2626"}
+                state={cState}
+                isLocked={target.is_locked}
+                onChangeState={(nextState, detail) =>
+                  handleAdminCricketSquadUpdate(target.id, nextState, detail)
+                }
+              />
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

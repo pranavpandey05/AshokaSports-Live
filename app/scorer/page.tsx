@@ -25,6 +25,7 @@ import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
 import { CricketScorerPanel } from "@/components/scorer/CricketScorerPanel";
 import { KabaddiScorerPanel } from "@/components/scorer/KabaddiScorerPanel";
+import { CricketScorecard } from "@/components/CricketScorecard";
 import {
   CricketMatchState,
   KabaddiMatchState,
@@ -838,17 +839,38 @@ export default function ScorerPage() {
               activeMatch.total_overs
             );
             return (
-              <CricketScorerPanel
-                teamACode={activeMatch.team_a_code}
-                teamAName={activeMatch.team_a_name}
-                teamAColor={activeMatch.team_a_color}
-                teamBCode={activeMatch.team_b_code}
-                teamBName={activeMatch.team_b_name}
-                teamBColor={activeMatch.team_b_color}
-                state={cricketState}
-                isLocked={activeMatch.is_locked}
-                onChangeState={handleCricketStateChange}
-              />
+              <div className="space-y-8">
+                <CricketScorerPanel
+                  teamACode={activeMatch.team_a_code}
+                  teamAName={activeMatch.team_a_name}
+                  teamAColor={activeMatch.team_a_color}
+                  teamBCode={activeMatch.team_b_code}
+                  teamBName={activeMatch.team_b_name}
+                  teamBColor={activeMatch.team_b_color}
+                  state={cricketState}
+                  isLocked={activeMatch.is_locked}
+                  onChangeState={handleCricketStateChange}
+                />
+
+                <div className="pt-6 border-t border-slate-200 space-y-3">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+                    Live Public Scorecard Preview (Synced Real-Time)
+                  </div>
+                  <CricketScorecard
+                    status={activeMatch.status}
+                    teamACode={activeMatch.team_a_code}
+                    teamAName={activeMatch.team_a_name}
+                    teamAColor={activeMatch.team_a_color}
+                    teamAScore={activeMatch.team_a_score}
+                    teamBCode={activeMatch.team_b_code}
+                    teamBName={activeMatch.team_b_name}
+                    teamBColor={activeMatch.team_b_color}
+                    teamBScore={activeMatch.team_b_score}
+                    totalOvers={activeMatch.total_overs}
+                    matchState={cricketState}
+                  />
+                </div>
+              </div>
             );
           }
 

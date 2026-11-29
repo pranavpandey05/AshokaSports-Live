@@ -13,7 +13,16 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
-import { getMatchSummaryDetail, isMissingMatchColumnError } from "@/lib/scoring/sportState";
+import {
+  getMatchSummaryDetail,
+  isMissingMatchColumnError,
+  normalizeSportKey,
+  parseCricketState,
+  formatOvers,
+  getCricketActiveInnings,
+  getCurrentOverEvents,
+  formatPlayerTagName,
+} from "@/lib/scoring/sportState";
 
 export interface CarouselMatch {
   id: string;
@@ -31,6 +40,8 @@ export interface CarouselMatch {
   team_b_score: string | number | null;
   venue: string;
   scheduled_time: string;
+  total_overs?: number | null;
+  match_state?: unknown;
   current_detail?: string;
 }
 
@@ -130,6 +141,8 @@ export function LiveMatchCarousel() {
                     minute: "2-digit",
                   })
                 : "TBD",
+              total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
+              match_state: m.match_state || null,
               current_detail: getMatchSummaryDetail(
                 sportName,
                 m.match_state,
@@ -368,7 +381,66 @@ export function LiveMatchCarousel() {
                   </div>
                 </div>
 
-                {/* Match Venue & Time Detail */}
+                {/* Match Venue, Cricket Mini-Scorecard & Time Detail */}
+                {normalizeSportKey(match.sport_name) === "cricket" && (() => {
+                  const cState = parseCricketState(
+                    match.match_state,
+                    match.team_a_score,
+                    match.team_b_score,
+                    match.total_overs
+                  );
+                  const activeInn = getCricketActiveInnings(cState);
+                  const striker = activeInn.batters.find((b) => b.id === activeInn.strikerId);
+                  const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
+                  const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
+                  const overBalls = getCurrentOverEvents(activeInn);
+                  if (!striker && !bowler && overBalls.length === 0) return null;
+                  return (
+                    <div className="mb-2.5 p-2.5 rounded-lg bg-blue-50/50 border border-blue-200/80 text-[11px] space-y-1.5">
+                      {(striker || nonStriker) && (
+                        <div className="flex items-center justify-between gap-2 text-[#0F172A] font-semibold truncate">
+                          <span className="truncate">
+                            {striker
+                              ? `${formatPlayerTagName(striker.name, striker.isCaptain, striker.isWicketkeeper)}* ${striker.runs}(${striker.balls})`
+                              : ""}
+                          </span>
+                          {nonStriker && (
+                            <span className="text-[#475569] truncate">
+                              {nonStriker.name} {nonStriker.runs}({nonStriker.balls})
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {bowler && (
+                        <div className="text-[10px] font-mono text-[#1E3A8A] truncate">
+                          Bowl: {bowler.name} {bowler.wickets}-{bowler.runsConceded} ({formatOvers(bowler.legalBalls)})
+                        </div>
+                      )}
+                      {overBalls.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                          <span className="text-[10px] font-bold text-slate-500">Ov:</span>
+                          {overBalls.map((ev) => (
+                            <span
+                              key={ev.id}
+                              className={`inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded font-mono text-[9px] font-extrabold ${
+                                ev.isWicket
+                                  ? "bg-red-600 text-white"
+                                  : ev.label === "4"
+                                  ? "bg-blue-600 text-white"
+                                  : ev.label === "6"
+                                  ? "bg-purple-600 text-white"
+                                  : "bg-white text-slate-700 border border-slate-300"
+                              }`}
+                            >
+                              {ev.label === "0" ? "•" : ev.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] text-[#475569] space-y-1">
                   <div className="flex items-center gap-1.5 truncate">
                     <MapPin className="w-3.5 h-3.5 text-[#1E3A8A] shrink-0" />
@@ -377,7 +449,7 @@ export function LiveMatchCarousel() {
                   <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium pt-0.5">
                     <span>{match.scheduled_time}</span>
                     {match.current_detail && (
-                      <span className="text-[#1E3A8A] font-semibold truncate max-w-[150px]">
+                      <span className="text-[#1E3A8A] font-semibold truncate max-w-[165px]">
                         {match.current_detail}
                       </span>
                     )}
@@ -391,7 +463,11 @@ export function LiveMatchCarousel() {
                   href={`/matches/${match.id}`}
                   className="w-full py-1.5 px-3 rounded-lg bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-[#E2E8F0] hover:border-[#1E3A8A] text-xs font-semibold text-[#0F172A] transition-all flex items-center justify-center gap-1.5 group"
                 >
-                  <span>Match Center & Lineup</span>
+                  <span>
+                    {normalizeSportKey(match.sport_name) === "cricket"
+                      ? "Full Scorecard & Lineup"
+                      : "Match Center & Lineup"}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                 </Link>
               </div>

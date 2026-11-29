@@ -21,7 +21,16 @@ import { useDepartment } from "@/context/DepartmentContext";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS } from "@/lib/constants/sports";
 import { supabase } from "@/lib/supabase/client";
-import { getMatchSummaryDetail, isMissingMatchColumnError } from "@/lib/scoring/sportState";
+import {
+  getMatchSummaryDetail,
+  isMissingMatchColumnError,
+  normalizeSportKey,
+  parseCricketState,
+  formatOvers,
+  getCricketActiveInnings,
+  getCurrentOverEvents,
+  formatPlayerTagName,
+} from "@/lib/scoring/sportState";
 
 export interface FixtureItem {
   id: string;
@@ -45,6 +54,8 @@ export interface FixtureItem {
   mvp_player_id?: string | null;
   mvp_player_name?: string | null;
   result_note?: string | null;
+  total_overs?: number | null;
+  match_state?: unknown;
   current_detail?: string;
 }
 
@@ -173,6 +184,8 @@ export default function FixturesPage() {
                   mvp_player_id: m.mvp_player?.id,
                   mvp_player_name: m.mvp_player?.full_name,
                   result_note: m.result_note,
+                  total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
+                  match_state: m.match_state || null,
                   current_detail: getMatchSummaryDetail(
                     sportName,
                     m.match_state,
@@ -645,11 +658,46 @@ export default function FixturesPage() {
                     </div>
                   )}
 
-                  {/* Live: Active detail */}
+                  {/* Live: Active detail & Cricket Crease/Over summary */}
                   {isLive && (
-                    <div className="text-xs text-[#475569]">
-                      <span className="font-semibold text-[#0F172A]">Live Status:</span>{" "}
-                      {match.current_detail || "Match underway at main venue"}
+                    <div className="text-xs text-[#475569] space-y-1">
+                      <div>
+                        <span className="font-semibold text-[#0F172A]">Live Status:</span>{" "}
+                        {match.current_detail || "Match underway at main venue"}
+                      </div>
+                      {normalizeSportKey(match.sport_name) === "cricket" && (() => {
+                        const cState = parseCricketState(
+                          match.match_state,
+                          match.team_a_score,
+                          match.team_b_score,
+                          match.total_overs
+                        );
+                        const activeInn = getCricketActiveInnings(cState);
+                        const striker = activeInn.batters.find((b) => b.id === activeInn.strikerId);
+                        const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
+                        const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
+                        const overBalls = getCurrentOverEvents(activeInn);
+                        if (!striker && !bowler && overBalls.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                            {striker && (
+                              <span className="text-[#0F172A] font-semibold">
+                                {formatPlayerTagName(striker.name, striker.isCaptain, striker.isWicketkeeper)}* {striker.runs}({striker.balls})
+                              </span>
+                            )}
+                            {nonStriker && (
+                              <span>
+                                • {nonStriker.name} {nonStriker.runs}({nonStriker.balls})
+                              </span>
+                            )}
+                            {bowler && (
+                              <span className="text-[#1E3A8A]">
+                                • {bowler.name} {bowler.wickets}-{bowler.runsConceded} ({formatOvers(bowler.legalBalls)})
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -658,7 +706,11 @@ export default function FixturesPage() {
                     href={`/matches/${match.id}`}
                     className="self-end sm:self-center py-1.5 px-3 rounded-lg bg-slate-50 hover:bg-[#1E3A8A] hover:text-white border border-[#E2E8F0] hover:border-[#1E3A8A] text-xs font-bold text-[#0F172A] transition-all flex items-center gap-1 shrink-0 group"
                   >
-                    <span>Match Center & Lineup</span>
+                    <span>
+                      {normalizeSportKey(match.sport_name) === "cricket"
+                        ? "Full Scorecard & Lineup"
+                        : "Match Center & Lineup"}
+                    </span>
                     <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                   </Link>
                 </div>
