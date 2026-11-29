@@ -21,6 +21,7 @@ import { useDepartment } from "@/context/DepartmentContext";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS } from "@/lib/constants/sports";
 import { supabase } from "@/lib/supabase/client";
+import { getMatchSummaryDetail, isMissingMatchColumnError } from "@/lib/scoring/sportState";
 
 export interface FixtureItem {
   id: string;
@@ -90,7 +91,7 @@ export default function FixturesPage() {
           process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
         if (hasSupabaseUrl) {
-          const { data, error } = await supabase
+          let { data, error } = await (supabase as any)
             .from("matches")
             .select(`
               id,
@@ -103,6 +104,8 @@ export default function FixturesPage() {
               team_a_score,
               team_b_score,
               result_note,
+              total_overs,
+              match_state,
               sport:sports(name, reporting_mins_before),
               team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
               team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color),
@@ -110,6 +113,31 @@ export default function FixturesPage() {
               mvp_player:players(id, full_name)
             `)
             .order("scheduled_at", { ascending: true });
+
+          if (error && isMissingMatchColumnError(error)) {
+            const fallbackRes = await (supabase as any)
+              .from("matches")
+              .select(`
+                id,
+                sport_id,
+                bracket_gender,
+                stage_label,
+                venue,
+                scheduled_at,
+                status,
+                team_a_score,
+                team_b_score,
+                result_note,
+                sport:sports(name, reporting_mins_before),
+                team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
+                team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color),
+                winner:departments!matches_winner_id_fkey(short_code),
+                mvp_player:players(id, full_name)
+              `)
+              .order("scheduled_at", { ascending: true });
+            data = fallbackRes.data;
+            error = fallbackRes.error;
+          }
 
           if (error) {
             console.error("FixturesPage failed to fetch matches:", error);
@@ -121,29 +149,40 @@ export default function FixturesPage() {
               completed: 2,
             };
             const mapped: FixtureItem[] = data
-              .map((m: any) => ({
-                id: m.id,
-                sport_id: m.sport_id,
-                sport_name: m.sport?.name || "Sport",
-                bracket_gender: m.bracket_gender,
-                stage_label: m.stage_label || "League Match",
-                venue: m.venue || "Main Campus Ground",
-                scheduled_at: m.scheduled_at,
-                reporting_mins_before: m.sport?.reporting_mins_before || 15,
-                status: m.status,
-                team_a_code: m.team_a?.short_code || "TBD",
-                team_a_name: m.team_a?.name || "Team A",
-                team_a_color: m.team_a?.badge_color || "#1E3A8A",
-                team_a_score: m.team_a_score,
-                team_b_code: m.team_b?.short_code || "TBD",
-                team_b_name: m.team_b?.name || "Team B",
-                team_b_color: m.team_b?.badge_color || "#DC2626",
-                team_b_score: m.team_b_score,
-                winner_code: m.winner?.short_code,
-                mvp_player_id: m.mvp_player?.id,
-                mvp_player_name: m.mvp_player?.full_name,
-                result_note: m.result_note,
-              }))
+              .map((m: any) => {
+                const sportName = m.sport?.name || "Sport";
+                return {
+                  id: m.id,
+                  sport_id: m.sport_id,
+                  sport_name: sportName,
+                  bracket_gender: m.bracket_gender,
+                  stage_label: m.stage_label || "League Match",
+                  venue: m.venue || "Main Campus Ground",
+                  scheduled_at: m.scheduled_at,
+                  reporting_mins_before: m.sport?.reporting_mins_before || 15,
+                  status: m.status,
+                  team_a_code: m.team_a?.short_code || "TBD",
+                  team_a_name: m.team_a?.name || "Team A",
+                  team_a_color: m.team_a?.badge_color || "#1E3A8A",
+                  team_a_score: m.team_a_score,
+                  team_b_code: m.team_b?.short_code || "TBD",
+                  team_b_name: m.team_b?.name || "Team B",
+                  team_b_color: m.team_b?.badge_color || "#DC2626",
+                  team_b_score: m.team_b_score,
+                  winner_code: m.winner?.short_code,
+                  mvp_player_id: m.mvp_player?.id,
+                  mvp_player_name: m.mvp_player?.full_name,
+                  result_note: m.result_note,
+                  current_detail: getMatchSummaryDetail(
+                    sportName,
+                    m.match_state,
+                    m.team_a_score,
+                    m.team_b_score,
+                    m.total_overs,
+                    m.status
+                  ),
+                };
+              })
               .sort((a: FixtureItem, b: FixtureItem) => {
                 const wA = statusWeight[a.status] ?? 3;
                 const wB = statusWeight[b.status] ?? 3;
@@ -526,9 +565,14 @@ export default function FixturesPage() {
                         <span className="text-xs font-extrabold text-slate-400 uppercase tracking-widest block">
                           VS
                         </span>
-                        <span className="text-[11px] font-mono font-semibold text-[#1E3A8A]">
+                        <span className="text-[11px] font-mono font-semibold text-[#1E3A8A] block">
                           {timing.matchTimeStr}
                         </span>
+                        {match.current_detail && (
+                          <span className="text-[10px] font-mono text-[#475569] block mt-0.5">
+                            {match.current_detail}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

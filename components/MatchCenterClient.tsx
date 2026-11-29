@@ -19,6 +19,8 @@ import {
   Activity,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
+import { SportScorecard } from "@/components/SportScorecard";
+import { isMissingMatchColumnError } from "@/lib/scoring/sportState";
 
 export interface LineupPlayer {
   id: string;
@@ -69,6 +71,8 @@ export interface MatchCenterData {
   mvp_player_name: string | null;
   result_note: string | null;
   current_detail?: string;
+  total_overs?: number | null;
+  match_state?: unknown;
   team_a_lineup: LineupPlayer[];
   team_b_lineup: LineupPlayer[];
   player_stats: PlayerStatEntry[];
@@ -88,7 +92,7 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
 
         if (hasSupabaseUrl) {
           setIsLoading(true);
-          const { data, error } = await supabase
+          let { data, error } = await (supabase as any)
             .from("matches")
             .select(`
               id,
@@ -100,6 +104,8 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               team_a_score,
               team_b_score,
               result_note,
+              total_overs,
+              match_state,
               sport:sports(name, category_group, reporting_mins_before, rules_summary),
               team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color, coordinator_name),
               team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color, coordinator_name),
@@ -108,6 +114,31 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
             `)
             .eq("id", matchId)
             .single();
+
+          if (error && isMissingMatchColumnError(error)) {
+            const fallbackRes = await (supabase as any)
+              .from("matches")
+              .select(`
+                id,
+                status,
+                bracket_gender,
+                stage_label,
+                venue,
+                scheduled_at,
+                team_a_score,
+                team_b_score,
+                result_note,
+                sport:sports(name, category_group, reporting_mins_before, rules_summary),
+                team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color, coordinator_name),
+                team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color, coordinator_name),
+                winner:departments!matches_winner_id_fkey(short_code),
+                mvp_player:players(id, full_name)
+              `)
+              .eq("id", matchId)
+              .single();
+            data = fallbackRes.data;
+            error = fallbackRes.error;
+          }
 
           const match: any = data;
 
@@ -206,6 +237,8 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               mvp_player_id: match.mvp_player?.id || null,
               mvp_player_name: match.mvp_player?.full_name || null,
               result_note: match.result_note || null,
+              total_overs: match.total_overs ?? match.match_state?.totalOvers ?? null,
+              match_state: match.match_state || null,
               team_a_lineup: teamALineup,
               team_b_lineup: teamBLineup,
               player_stats: mappedStats,
@@ -345,69 +378,23 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
           </div>
         </div>
 
-        {/* Head-to-Head Scoreboard Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 items-center py-4">
-          {/* Team A */}
-          <div className="p-5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-center sm:text-left flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center text-white font-extrabold text-base shrink-0 shadow-xs"
-                style={{ backgroundColor: matchData.team_a_color }}
-              >
-                {matchData.team_a_code}
-              </div>
-              <div className="min-w-0">
-                <div className="font-extrabold text-base sm:text-lg text-[#0F172A] truncate">
-                  {matchData.team_a_code}
-                </div>
-                <div className="text-xs text-[#475569] truncate max-w-[140px]">
-                  {matchData.team_a_name}
-                </div>
-              </div>
-            </div>
-            <div className="font-mono text-2xl font-bold tabular-nums text-[#0F172A] shrink-0">
-              {matchData.team_a_score ?? "-"}
-            </div>
-          </div>
-
-          {/* Middle Indicator */}
-          <div className="text-center space-y-1">
-            <span className="text-xs font-extrabold text-slate-400 uppercase tracking-widest">
-              {isCompleted ? "FULL TIME" : "VS"}
-            </span>
-            <div className="text-xs font-mono font-bold text-[#1E3A8A] px-2.5 py-1 rounded-full bg-blue-50 border border-blue-100 inline-block">
-              {matchData.current_detail || "Session 2026–27"}
-            </div>
-            {matchData.winner_code && (
-              <div className="text-xs font-extrabold text-emerald-700 mt-1">
-                Winner: {matchData.winner_code}
-              </div>
-            )}
-          </div>
-
-          {/* Team B */}
-          <div className="p-5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-center sm:text-right flex items-center justify-between sm:flex-row-reverse">
-            <div className="flex items-center gap-3 min-w-0 sm:flex-row-reverse">
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center text-white font-extrabold text-base shrink-0 shadow-xs"
-                style={{ backgroundColor: matchData.team_b_color }}
-              >
-                {matchData.team_b_code}
-              </div>
-              <div className="min-w-0">
-                <div className="font-extrabold text-base sm:text-lg text-[#0F172A] truncate">
-                  {matchData.team_b_code}
-                </div>
-                <div className="text-xs text-[#475569] truncate max-w-[140px]">
-                  {matchData.team_b_name}
-                </div>
-              </div>
-            </div>
-            <div className="font-mono text-2xl font-bold tabular-nums text-[#0F172A] shrink-0">
-              {matchData.team_b_score ?? "-"}
-            </div>
-          </div>
-        </div>
+        {/* Sport-Aware Live Scorecard */}
+        <SportScorecard
+          sportName={matchData.sport_name}
+          status={matchData.status}
+          teamACode={matchData.team_a_code}
+          teamAName={matchData.team_a_name}
+          teamAColor={matchData.team_a_color}
+          teamAScore={matchData.team_a_score}
+          teamBCode={matchData.team_b_code}
+          teamBName={matchData.team_b_name}
+          teamBColor={matchData.team_b_color}
+          teamBScore={matchData.team_b_score}
+          totalOvers={matchData.total_overs}
+          matchState={matchData.match_state}
+          winnerCode={matchData.winner_code}
+          currentDetail={matchData.current_detail}
+        />
 
         {/* MVP & Match Result Summary */}
         <div className="pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">

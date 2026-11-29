@@ -23,6 +23,17 @@ import {
 import { supabase } from "@/lib/supabase/client";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
+import { CricketScorerPanel } from "@/components/scorer/CricketScorerPanel";
+import { KabaddiScorerPanel } from "@/components/scorer/KabaddiScorerPanel";
+import {
+  CricketMatchState,
+  KabaddiMatchState,
+  normalizeSportKey,
+  parseCricketState,
+  parseKabaddiState,
+  getCricketDisplayScores,
+  isMissingMatchColumnError,
+} from "@/lib/scoring/sportState";
 
 const QUEUE_KEY = "ashoka_offline_score_queue";
 
@@ -43,14 +54,18 @@ interface ScorerMatch {
   venue: string;
   status: "scheduled" | "live" | "completed";
   is_locked: boolean;
+  team_a_id: string | null;
   team_a_code: string;
   team_a_name: string;
   team_a_color: string;
   team_a_score: string;
+  team_b_id: string | null;
   team_b_code: string;
   team_b_name: string;
   team_b_color: string;
   team_b_score: string;
+  total_overs: number | null;
+  match_state: any;
   current_detail: string;
 }
 
@@ -143,7 +158,7 @@ export default function ScorerPage() {
         process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
       if (hasSupabaseUrl && navigator.onLine) {
         try {
-          const { data, error } = await supabase
+          let { data, error } = await (supabase as any)
             .from("matches")
             .select(`
               id,
@@ -152,14 +167,42 @@ export default function ScorerPage() {
               venue,
               status,
               is_locked,
+              team_a_id,
+              team_b_id,
               team_a_score,
               team_b_score,
+              total_overs,
+              match_state,
               sport:sports(name, format_type),
               team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
               team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
             `)
             .order("scheduled_at", { ascending: true });
-          if (!error && data && data.length > 0) {
+
+          if (error && isMissingMatchColumnError(error)) {
+            const fallbackRes = await (supabase as any)
+              .from("matches")
+              .select(`
+                id,
+                bracket_gender,
+                stage_label,
+                venue,
+                status,
+                is_locked,
+                team_a_id,
+                team_b_id,
+                team_a_score,
+                team_b_score,
+                sport:sports(name, format_type),
+                team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
+                team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
+              `)
+              .order("scheduled_at", { ascending: true });
+            data = fallbackRes.data;
+            error = fallbackRes.error;
+          }
+
+          if (!error && data) {
             const loaded: ScorerMatch[] = data.map((m: any) => ({
               id: m.id,
               sport_name: m.sport?.name || "Sport",
@@ -169,14 +212,18 @@ export default function ScorerPage() {
               venue: m.venue || "Campus Ground",
               status: m.status,
               is_locked: !!m.is_locked,
+              team_a_id: m.team_a_id || null,
               team_a_code: m.team_a?.short_code || "A",
               team_a_name: m.team_a?.name || "Team A",
               team_a_color: m.team_a?.badge_color || "#1E3A8A",
               team_a_score: String(m.team_a_score ?? "0"),
+              team_b_id: m.team_b_id || null,
               team_b_code: m.team_b?.short_code || "B",
               team_b_name: m.team_b?.name || "Team B",
               team_b_color: m.team_b?.badge_color || "#DC2626",
               team_b_score: String(m.team_b_score ?? "0"),
+              total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
+              match_state: m.match_state || null,
               current_detail:
                 m.status === "live"
                   ? "Match underway"
@@ -185,7 +232,9 @@ export default function ScorerPage() {
                   : "Scheduled",
             }));
             setMatches(loaded);
-            setSelectedMatchId(loaded[0]?.id || "");
+            setSelectedMatchId((prevId) =>
+              prevId && loaded.some((x) => x.id === prevId) ? prevId : loaded[0]?.id || ""
+            );
           }
         } catch {}
       }
@@ -265,7 +314,138 @@ export default function ScorerPage() {
     }
   };
 
-  // Score buttons handlers
+  // Generic/Sport-specific persistence helper
+  const persistMatchUpdate = async (
+    matchId: string,
+    payload: Record<string, any>,
+    toastText: string
+  ) => {
+    if (!navigator.onLine) {
+      pushToQueue({
+        id: `q-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        matchId,
+        type: "SCORE_UPDATE",
+        payload,
+      });
+      setNotification(`Offline: Queued (${toastText})`);
+      setTimeout(() => setNotification(null), 2500);
+      return;
+    }
+
+    try {
+      let { error } = await (supabase as any)
+        .from("matches")
+        .update(payload)
+        .eq("id", matchId);
+
+      if (error && isMissingMatchColumnError(error)) {
+        const { match_state: _ms, total_overs: _to, ...corePayload } = payload;
+        const fallbackRes = await (supabase as any)
+          .from("matches")
+          .update(corePayload)
+          .eq("id", matchId);
+        error = fallbackRes.error;
+      }
+
+      if (error) {
+        console.error("Score update error:", error);
+        setNotification(`Sync warning: ${error.message}`);
+        setTimeout(() => setNotification(null), 4000);
+      } else {
+        setNotification(toastText);
+        setTimeout(() => setNotification(null), 2500);
+      }
+    } catch (err) {
+      console.error("Score update network error:", err);
+    }
+  };
+
+  // Cricket structured state update
+  const handleCricketStateChange = async (nextState: CricketMatchState, actionDetail: string) => {
+    if (!activeMatch) return;
+    const { teamAScore, teamBScore } = getCricketDisplayScores(nextState);
+
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id === activeMatch.id
+          ? {
+              ...m,
+              team_a_score: teamAScore,
+              team_b_score: teamBScore,
+              total_overs: nextState.totalOvers,
+              match_state: nextState,
+              current_detail: actionDetail,
+              status: "live",
+            }
+          : m
+      )
+    );
+
+    await persistMatchUpdate(
+      activeMatch.id,
+      {
+        team_a_score: teamAScore,
+        team_b_score: teamBScore,
+        total_overs: nextState.totalOvers,
+        match_state: nextState,
+        status: "live",
+        updated_at: new Date().toISOString(),
+      },
+      actionDetail
+    );
+  };
+
+  // Kabaddi structured state update
+  const handleKabaddiStateChange = async (nextState: KabaddiMatchState, actionDetail: string) => {
+    if (!activeMatch) return;
+    const teamAScore = String(nextState.teamAPoints);
+    const teamBScore = String(nextState.teamBPoints);
+
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id === activeMatch.id
+          ? {
+              ...m,
+              team_a_score: teamAScore,
+              team_b_score: teamBScore,
+              match_state: nextState,
+              current_detail: actionDetail,
+              status: m.status === "scheduled" ? "live" : m.status,
+            }
+          : m
+      )
+    );
+
+    const nextStatus = activeMatch.status === "scheduled" ? "live" : activeMatch.status;
+
+    await persistMatchUpdate(
+      activeMatch.id,
+      {
+        team_a_score: teamAScore,
+        team_b_score: teamBScore,
+        match_state: nextState,
+        status: nextStatus,
+        updated_at: new Date().toISOString(),
+      },
+      actionDetail
+    );
+  };
+
+  // Toggle match live/scheduled status directly from Scorer
+  const handleMatchStatusChange = async (newStatus: "scheduled" | "live") => {
+    if (!activeMatch) return;
+    setMatches((prev) =>
+      prev.map((m) => (m.id === activeMatch.id ? { ...m, status: newStatus } : m))
+    );
+    await persistMatchUpdate(
+      activeMatch.id,
+      { status: newStatus, updated_at: new Date().toISOString() },
+      `Match status set to ${newStatus.toUpperCase()}`
+    );
+  };
+
+  // Score buttons handlers (Football, Volleyball & general sports)
   const updateScores = async (team: "A" | "B", scoreVal: string, detailText?: string) => {
     if (!activeMatch) return;
     const newTeamAScore = team === "A" ? scoreVal : activeMatch.team_a_score;
@@ -286,7 +466,6 @@ export default function ScorerPage() {
       })
     );
 
-    // Queue or push to Supabase
     const payload = {
       team_a_score: newTeamAScore,
       team_b_score: newTeamBScore,
@@ -294,32 +473,11 @@ export default function ScorerPage() {
       updated_at: new Date().toISOString(),
     };
 
-    if (!navigator.onLine) {
-      pushToQueue({
-        id: `q-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        matchId: activeMatch.id,
-        type: "SCORE_UPDATE",
-        payload,
-      });
-      setNotification(`Offline: Score queued (${newTeamAScore} - ${newTeamBScore})`);
-      setTimeout(() => setNotification(null), 2500);
-    } else {
-      try {
-        const { error } = await (supabase as any)
-          .from("matches")
-          .update(payload)
-          .eq("id", activeMatch.id);
-        if (error) {
-          console.error("Score update error:", error);
-        } else {
-          setNotification(`Live score updated: ${activeMatch.team_a_code} ${newTeamAScore} - ${newTeamBScore} ${activeMatch.team_b_code}`);
-          setTimeout(() => setNotification(null), 2500);
-        }
-      } catch (err) {
-        console.error("Score update network error:", err);
-      }
-    }
+    await persistMatchUpdate(
+      activeMatch.id,
+      payload,
+      `Live score updated: ${activeMatch.team_a_code} ${newTeamAScore} - ${newTeamBScore} ${activeMatch.team_b_code}`
+    );
   };
 
   const handleScoreButton = (team: "A" | "B", action: string) => {
@@ -407,11 +565,22 @@ export default function ScorerPage() {
   // Complete & Lock Match
   const handleLockMatch = async () => {
     if (!activeMatch) return;
+    const resolvedWinnerId =
+      lockWinnerCode === activeMatch.team_a_code
+        ? activeMatch.team_a_id
+        : lockWinnerCode === activeMatch.team_b_code
+        ? activeMatch.team_b_id
+        : null;
+
     const lockPayload = {
       status: "completed",
       is_locked: true,
-      winner_id: lockWinnerCode || null,
-      result_note: lockResultNote || `Official result: ${lockWinnerCode ? `${lockWinnerCode} won` : "Match drawn"}`,
+      winner_id: resolvedWinnerId,
+      result_note:
+        lockResultNote ||
+        `Official result: ${
+          lockWinnerCode && lockWinnerCode !== "DRAW" ? `${lockWinnerCode} won` : "Match drawn"
+        }`,
       updated_at: new Date().toISOString(),
     };
 
@@ -658,206 +827,229 @@ export default function ScorerPage() {
           )}
         </div>
 
-        {/* Big High-Contrast Daylight Score Panels */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {/* Team A Panel */}
-          <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <span
-                  className="w-4 h-4 rounded-full shrink-0 shadow-xs"
-                  style={{ backgroundColor: activeMatch.team_a_color }}
-                ></span>
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#0F172A]">
-                    {activeMatch.team_a_code}
-                  </h2>
-                  <div className="text-xs text-[#475569]">{activeMatch.team_a_name}</div>
+        {/* Sport-Specific Live Scorer Panel */}
+        {(() => {
+          const sportKey = normalizeSportKey(activeMatch.sport_name);
+          if (sportKey === "cricket") {
+            const cricketState = parseCricketState(
+              activeMatch.match_state,
+              activeMatch.team_a_score,
+              activeMatch.team_b_score,
+              activeMatch.total_overs
+            );
+            return (
+              <CricketScorerPanel
+                teamACode={activeMatch.team_a_code}
+                teamAName={activeMatch.team_a_name}
+                teamAColor={activeMatch.team_a_color}
+                teamBCode={activeMatch.team_b_code}
+                teamBName={activeMatch.team_b_name}
+                teamBColor={activeMatch.team_b_color}
+                state={cricketState}
+                isLocked={activeMatch.is_locked}
+                onChangeState={handleCricketStateChange}
+              />
+            );
+          }
+
+          if (sportKey === "kabaddi") {
+            const kabaddiState = parseKabaddiState(
+              activeMatch.match_state,
+              activeMatch.team_a_score,
+              activeMatch.team_b_score
+            );
+            return (
+              <KabaddiScorerPanel
+                teamACode={activeMatch.team_a_code}
+                teamAName={activeMatch.team_a_name}
+                teamAColor={activeMatch.team_a_color}
+                teamBCode={activeMatch.team_b_code}
+                teamBName={activeMatch.team_b_name}
+                teamBColor={activeMatch.team_b_color}
+                matchStatus={activeMatch.status}
+                state={kabaddiState}
+                isLocked={activeMatch.is_locked}
+                onChangeState={handleKabaddiStateChange}
+                onChangeStatus={handleMatchStatusChange}
+              />
+            );
+          }
+
+          return (
+            <div className="space-y-4">
+              {/* Quick Live Status Switch */}
+              <div className="flex items-center justify-end gap-2">
+                <span className="text-xs font-bold text-[#475569]">Match Status:</span>
+                <div className="inline-flex p-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => handleMatchStatusChange("scheduled")}
+                    className={`px-2.5 py-1 rounded text-xs font-bold ${
+                      activeMatch.status === "scheduled" ? "bg-slate-700 text-white" : "text-[#475569]"
+                    }`}
+                  >
+                    Scheduled
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMatchStatusChange("live")}
+                    className={`px-2.5 py-1 rounded text-xs font-bold ${
+                      activeMatch.status === "live" ? "bg-[#DC2626] text-white" : "text-[#DC2626]"
+                    }`}
+                  >
+                    LIVE
+                  </button>
                 </div>
               </div>
-              <div className="text-3xl sm:text-4xl font-extrabold font-mono tabular-nums text-[#0F172A] bg-white px-4 py-2 rounded-xl border border-[#E2E8F0] shadow-xs">
-                {activeMatch.team_a_score}
-              </div>
-            </div>
 
-            {/* Direct Score Input */}
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-[#475569] shrink-0">Edit Score:</label>
-              <input
-                type="text"
-                value={activeMatch.team_a_score}
-                onChange={(e) => updateScores("A", e.target.value)}
-                className="w-full h-9 px-3 rounded-lg bg-white border border-[#E2E8F0] text-sm font-mono font-bold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-              />
-            </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                {/* Team A Panel */}
+                <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <span
+                        className="w-4 h-4 rounded-full shrink-0 shadow-xs"
+                        style={{ backgroundColor: activeMatch.team_a_color }}
+                      ></span>
+                      <div>
+                        <h2 className="text-xl font-extrabold text-[#0F172A]">
+                          {activeMatch.team_a_code}
+                        </h2>
+                        <div className="text-xs text-[#475569]">{activeMatch.team_a_name}</div>
+                      </div>
+                    </div>
+                    <div className="text-3xl sm:text-4xl font-extrabold font-mono tabular-nums text-[#0F172A] bg-white px-4 py-2 rounded-xl border border-[#E2E8F0] shadow-xs">
+                      {activeMatch.team_a_score}
+                    </div>
+                  </div>
 
-            {/* Large Daylight Action Buttons for Team A */}
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Daylight Fast Scoring:
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {activeMatch.sport_name === "Cricket" ? (
-                  <>
-                    <button
-                      onClick={() => handleScoreButton("A", "+1")}
-                      className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-lg font-extrabold text-[#0F172A] shadow-xs active:scale-95 transition-all"
-                    >
-                      +1 Run
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("A", "+4")}
-                      className="h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-lg font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +4 Four
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("A", "+6")}
-                      className="h-14 rounded-xl bg-purple-50 border-2 border-purple-400 text-lg font-extrabold text-purple-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +6 Six
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("A", "Wicket")}
-                      className="col-span-3 h-12 rounded-xl bg-red-50 border-2 border-red-400 text-sm font-extrabold text-red-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      Wicket Fallen!
-                    </button>
-                  </>
-                ) : activeMatch.sport_name === "Football" ? (
-                  <>
-                    <button
-                      onClick={() => handleScoreButton("A", "Goal")}
-                      className="col-span-2 h-14 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-base font-extrabold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +1 Goal
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("A", "Yellow Card")}
-                      className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 text-xs font-bold text-amber-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      Yellow Card
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => handleScoreButton("A", "+1 Point")}
-                      className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +1 Point
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("A", "Set Won")}
-                      className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      Set Won
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+                  {/* Direct Score Input */}
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-[#475569] shrink-0">Edit Score:</label>
+                    <input
+                      type="text"
+                      value={activeMatch.team_a_score}
+                      onChange={(e) => updateScores("A", e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-white border border-[#E2E8F0] text-sm font-mono font-bold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                    />
+                  </div>
 
-          {/* Team B Panel */}
-          <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <span
-                  className="w-4 h-4 rounded-full shrink-0 shadow-xs"
-                  style={{ backgroundColor: activeMatch.team_b_color }}
-                ></span>
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#0F172A]">
-                    {activeMatch.team_b_code}
-                  </h2>
-                  <div className="text-xs text-[#475569]">{activeMatch.team_b_name}</div>
+                  {/* Large Daylight Action Buttons for Team A */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Daylight Fast Scoring:
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {sportKey === "football" ? (
+                        <>
+                          <button
+                            onClick={() => handleScoreButton("A", "Goal")}
+                            className="col-span-2 h-14 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-base font-extrabold text-emerald-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            +1 Goal
+                          </button>
+                          <button
+                            onClick={() => handleScoreButton("A", "Yellow Card")}
+                            className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 text-xs font-bold text-amber-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            Yellow Card
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => handleScoreButton("A", "+1 Point")}
+                            className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            +1 Point
+                          </button>
+                          <button
+                            onClick={() => handleScoreButton("A", "Set Won")}
+                            className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            Set Won
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Team B Panel */}
+                <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <span
+                        className="w-4 h-4 rounded-full shrink-0 shadow-xs"
+                        style={{ backgroundColor: activeMatch.team_b_color }}
+                      ></span>
+                      <div>
+                        <h2 className="text-xl font-extrabold text-[#0F172A]">
+                          {activeMatch.team_b_code}
+                        </h2>
+                        <div className="text-xs text-[#475569]">{activeMatch.team_b_name}</div>
+                      </div>
+                    </div>
+                    <div className="text-3xl sm:text-4xl font-extrabold font-mono tabular-nums text-[#0F172A] bg-white px-4 py-2 rounded-xl border border-[#E2E8F0] shadow-xs">
+                      {activeMatch.team_b_score}
+                    </div>
+                  </div>
+
+                  {/* Direct Score Input */}
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-[#475569] shrink-0">Edit Score:</label>
+                    <input
+                      type="text"
+                      value={activeMatch.team_b_score}
+                      onChange={(e) => updateScores("B", e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-white border border-[#E2E8F0] text-sm font-mono font-bold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                    />
+                  </div>
+
+                  {/* Large Daylight Action Buttons for Team B */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Daylight Fast Scoring:
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {sportKey === "football" ? (
+                        <>
+                          <button
+                            onClick={() => handleScoreButton("B", "Goal")}
+                            className="col-span-2 h-14 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-base font-extrabold text-emerald-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            +1 Goal
+                          </button>
+                          <button
+                            onClick={() => handleScoreButton("B", "Yellow Card")}
+                            className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 text-xs font-bold text-amber-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            Yellow Card
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => handleScoreButton("B", "+1 Point")}
+                            className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            +1 Point
+                          </button>
+                          <button
+                            onClick={() => handleScoreButton("B", "Set Won")}
+                            className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
+                          >
+                            Set Won
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div className="text-3xl sm:text-4xl font-extrabold font-mono tabular-nums text-[#0F172A] bg-white px-4 py-2 rounded-xl border border-[#E2E8F0] shadow-xs">
-                {activeMatch.team_b_score}
-              </div>
             </div>
-
-            {/* Direct Score Input */}
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-[#475569] shrink-0">Edit Score:</label>
-              <input
-                type="text"
-                value={activeMatch.team_b_score}
-                onChange={(e) => updateScores("B", e.target.value)}
-                className="w-full h-9 px-3 rounded-lg bg-white border border-[#E2E8F0] text-sm font-mono font-bold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-              />
-            </div>
-
-            {/* Large Daylight Action Buttons for Team B */}
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Daylight Fast Scoring:
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {activeMatch.sport_name === "Cricket" ? (
-                  <>
-                    <button
-                      onClick={() => handleScoreButton("B", "+1")}
-                      className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-lg font-extrabold text-[#0F172A] shadow-xs active:scale-95 transition-all"
-                    >
-                      +1 Run
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("B", "+4")}
-                      className="h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-lg font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +4 Four
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("B", "+6")}
-                      className="h-14 rounded-xl bg-purple-50 border-2 border-purple-400 text-lg font-extrabold text-purple-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +6 Six
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("B", "Wicket")}
-                      className="col-span-3 h-12 rounded-xl bg-red-50 border-2 border-red-400 text-sm font-extrabold text-red-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      Wicket Fallen!
-                    </button>
-                  </>
-                ) : activeMatch.sport_name === "Football" ? (
-                  <>
-                    <button
-                      onClick={() => handleScoreButton("B", "Goal")}
-                      className="col-span-2 h-14 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-base font-extrabold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +1 Goal
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("B", "Yellow Card")}
-                      className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 text-xs font-bold text-amber-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      Yellow Card
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => handleScoreButton("B", "+1 Point")}
-                      className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      +1 Point
-                    </button>
-                    <button
-                      onClick={() => handleScoreButton("B", "Set Won")}
-                      className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                    >
-                      Set Won
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+          );
+        })()}
       </section>
 
       {/* Lineup Manager & Quick Student Athlete Registration */}

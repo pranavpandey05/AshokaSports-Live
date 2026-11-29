@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
+import { getMatchSummaryDetail, isMissingMatchColumnError } from "@/lib/scoring/sportState";
 
 export interface CarouselMatch {
   id: string;
@@ -52,7 +53,7 @@ export function LiveMatchCarousel() {
       }
 
       // Fetch live matches and next upcoming matches (live prioritized first)
-      const { data, error } = await supabase
+      let { data, error } = await (supabase as any)
         .from("matches")
         .select(`
           id,
@@ -63,6 +64,8 @@ export function LiveMatchCarousel() {
           team_b_score,
           venue,
           scheduled_at,
+          total_overs,
+          match_state,
           sport:sports(name),
           team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
           team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
@@ -72,6 +75,30 @@ export function LiveMatchCarousel() {
         .order("scheduled_at", { ascending: true })
         .limit(20);
 
+      if (error && isMissingMatchColumnError(error)) {
+        const fallbackRes = await (supabase as any)
+          .from("matches")
+          .select(`
+            id,
+            status,
+            bracket_gender,
+            stage_label,
+            team_a_score,
+            team_b_score,
+            venue,
+            scheduled_at,
+            sport:sports(name),
+            team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
+            team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
+          `)
+          .in("status", ["live", "scheduled"])
+          .order("status", { ascending: true })
+          .order("scheduled_at", { ascending: true })
+          .limit(20);
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
+
       if (error) {
         console.error("LiveMatchCarousel failed to fetch matches:", error);
         setMatches(FALLBACK_MATCHES);
@@ -80,29 +107,40 @@ export function LiveMatchCarousel() {
 
       if (data && data.length > 0) {
         const formatted: CarouselMatch[] = data
-          .map((m: any) => ({
-            id: m.id,
-            status: m.status,
-            sport_name: m.sport?.name || "Sport",
-            bracket_gender: m.bracket_gender || "boys",
-            stage_label: m.stage_label || "Group Match",
-            team_a_code: m.team_a?.short_code || "TBD",
-            team_a_name: m.team_a?.name || "Team A",
-            team_a_color: m.team_a?.badge_color || "#1E3A8A",
-            team_a_score: m.team_a_score ?? (m.status === "live" ? "0" : "-"),
-            team_b_code: m.team_b?.short_code || "TBD",
-            team_b_name: m.team_b?.name || "Team B",
-            team_b_color: m.team_b?.badge_color || "#DC2626",
-            team_b_score: m.team_b_score ?? (m.status === "live" ? "0" : "-"),
-            venue: m.venue || "AITM Campus Ground",
-            scheduled_time: m.scheduled_at
-              ? new Date(m.scheduled_at).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })
-              : "TBD",
-            _sortTs: m.scheduled_at ? new Date(m.scheduled_at).getTime() : 0,
-          }))
+          .map((m: any) => {
+            const sportName = m.sport?.name || "Sport";
+            return {
+              id: m.id,
+              status: m.status,
+              sport_name: sportName,
+              bracket_gender: m.bracket_gender || "boys",
+              stage_label: m.stage_label || "Group Match",
+              team_a_code: m.team_a?.short_code || "TBD",
+              team_a_name: m.team_a?.name || "Team A",
+              team_a_color: m.team_a?.badge_color || "#1E3A8A",
+              team_a_score: m.team_a_score ?? (m.status === "live" ? "0" : "-"),
+              team_b_code: m.team_b?.short_code || "TBD",
+              team_b_name: m.team_b?.name || "Team B",
+              team_b_color: m.team_b?.badge_color || "#DC2626",
+              team_b_score: m.team_b_score ?? (m.status === "live" ? "0" : "-"),
+              venue: m.venue || "AITM Campus Ground",
+              scheduled_time: m.scheduled_at
+                ? new Date(m.scheduled_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "TBD",
+              current_detail: getMatchSummaryDetail(
+                sportName,
+                m.match_state,
+                m.team_a_score,
+                m.team_b_score,
+                m.total_overs,
+                m.status
+              ),
+              _sortTs: m.scheduled_at ? new Date(m.scheduled_at).getTime() : 0,
+            };
+          })
           .sort((a: any, b: any) => {
             const rankA = a.status === "live" ? 0 : 1;
             const rankB = b.status === "live" ? 0 : 1;

@@ -99,6 +99,8 @@ export interface Match {
   mvp_player_id: string | null;
   result_note: string | null;
   is_locked: boolean;
+  total_overs?: number | null;
+  match_state?: Record<string, unknown> | null;
   sport?: Sport;
   team_a?: Department;
   team_b?: Department;
@@ -272,6 +274,8 @@ export interface Database {
           'id' | 'created_at' | 'updated_at' | 'sport' | 'team_a' | 'team_b' | 'winner' | 'mvp_player'
         > & {
           id?: string;
+          total_overs?: number | null;
+          match_state?: Record<string, unknown> | null;
           created_at?: string;
           updated_at?: string;
         };

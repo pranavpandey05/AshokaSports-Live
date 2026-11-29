@@ -32,6 +32,13 @@ import { AITM_SPORTS } from "@/lib/constants/sports";
 import { Sport } from "@/types/database";
 import { supabase } from "@/lib/supabase/client";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
+import {
+  createInitialCricketState,
+  createInitialKabaddiState,
+  normalizeSportKey,
+  parseCricketState,
+  isMissingMatchColumnError,
+} from "@/lib/scoring/sportState";
 
 export interface OfficialRoleItem {
   id: string;
@@ -57,6 +64,8 @@ interface AdminMatchItem {
   scheduled_at: string;
   status: "scheduled" | "live" | "completed";
   is_locked: boolean;
+  total_overs?: number | null;
+  match_state?: any;
 }
 
 interface AuditLogDisplay {
@@ -115,6 +124,7 @@ export default function AdminPage() {
   const [fixVenue, setFixVenue] = useState("Main Campus Ground, Pitch #1");
   const [fixDateTime, setFixDateTime] = useState<string>(() => getDefaultLocalDateTime());
   const [fixInitialStatus, setFixInitialStatus] = useState<"scheduled" | "live">("scheduled");
+  const [fixTotalOvers, setFixTotalOvers] = useState<number>(10);
 
   // Add Sport Form state
   const [newSportName, setNewSportName] = useState("");
@@ -298,7 +308,7 @@ export default function AdminPage() {
       }
       setIsLoadingFixtures(true);
       try {
-        const { data, error } = await (supabase as any)
+        let { data, error } = await (supabase as any)
           .from("matches")
           .select(`
             id,
@@ -308,11 +318,33 @@ export default function AdminPage() {
             scheduled_at,
             status,
             is_locked,
+            total_overs,
+            match_state,
             sport:sports(name),
             team_a:departments!matches_team_a_id_fkey(short_code),
             team_b:departments!matches_team_b_id_fkey(short_code)
           `)
           .order("scheduled_at", { ascending: false });
+
+        if (error && isMissingMatchColumnError(error)) {
+          const fallbackRes = await (supabase as any)
+            .from("matches")
+            .select(`
+              id,
+              bracket_gender,
+              stage_label,
+              venue,
+              scheduled_at,
+              status,
+              is_locked,
+              sport:sports(name),
+              team_a:departments!matches_team_a_id_fkey(short_code),
+              team_b:departments!matches_team_b_id_fkey(short_code)
+            `)
+            .order("scheduled_at", { ascending: false });
+          data = fallbackRes.data;
+          error = fallbackRes.error;
+        }
 
         if (error) {
           console.error("Failed to fetch fixtures from Supabase:", error);
@@ -337,6 +369,8 @@ export default function AdminPage() {
                 : "TBD",
               status: m.status,
               is_locked: !!m.is_locked,
+              total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
+              match_state: m.match_state || null,
             }))
           );
         }
@@ -648,20 +682,35 @@ export default function AdminPage() {
         deptIdByCode[fixTeamB.toUpperCase()] ||
         `dept-${fixTeamB.toLowerCase().replace(/\./g, "")}`;
 
-      const { data: insertedMatch, error } = await (supabase as any)
+      const sportKey = normalizeSportKey(fixSportName);
+      const safeOvers = Math.max(1, Math.min(100, Math.round(Number(fixTotalOvers) || 10)));
+      const initialStatePayload =
+        sportKey === "cricket"
+          ? createInitialCricketState(safeOvers, "A")
+          : sportKey === "kabaddi"
+          ? createInitialKabaddiState(0, 0)
+          : {};
+
+      const baseInsertPayload: Record<string, any> = {
+        sport_id: resolvedSportId,
+        bracket_gender: fixBracketGender,
+        stage_label: fixStage.trim() || "League Match",
+        team_a_id: teamAId,
+        team_b_id: teamBId,
+        venue: fixVenue.trim() || "Main Campus Ground",
+        scheduled_at: parsedDate.toISOString(),
+        status: fixInitialStatus,
+        team_a_score: sportKey === "cricket" ? "0/0" : "0",
+        team_b_score: sportKey === "cricket" ? "0/0" : "0",
+        is_locked: false,
+      };
+
+      let { data: insertedMatch, error } = await (supabase as any)
         .from("matches")
         .insert({
-          sport_id: resolvedSportId,
-          bracket_gender: fixBracketGender,
-          stage_label: fixStage.trim() || "League Match",
-          team_a_id: teamAId,
-          team_b_id: teamBId,
-          venue: fixVenue.trim() || "Main Campus Ground",
-          scheduled_at: parsedDate.toISOString(),
-          status: fixInitialStatus,
-          team_a_score: "0",
-          team_b_score: "0",
-          is_locked: false,
+          ...baseInsertPayload,
+          total_overs: sportKey === "cricket" ? safeOvers : null,
+          match_state: initialStatePayload,
         })
         .select(`
           id,
@@ -671,11 +720,34 @@ export default function AdminPage() {
           scheduled_at,
           status,
           is_locked,
+          total_overs,
+          match_state,
           sport:sports(name),
           team_a:departments!matches_team_a_id_fkey(short_code),
           team_b:departments!matches_team_b_id_fkey(short_code)
         `)
         .single();
+
+      if (error && isMissingMatchColumnError(error)) {
+        const fallbackInsert = await (supabase as any)
+          .from("matches")
+          .insert(baseInsertPayload)
+          .select(`
+            id,
+            bracket_gender,
+            stage_label,
+            venue,
+            scheduled_at,
+            status,
+            is_locked,
+            sport:sports(name),
+            team_a:departments!matches_team_a_id_fkey(short_code),
+            team_b:departments!matches_team_b_id_fkey(short_code)
+          `)
+          .single();
+        insertedMatch = fallbackInsert.data;
+        error = fallbackInsert.error;
+      }
 
       if (error) {
         console.error("Supabase match insert error:", error);
@@ -715,6 +787,8 @@ export default function AdminPage() {
             : fixDateTime,
           status: insertedMatch.status,
           is_locked: !!insertedMatch.is_locked,
+          total_overs: insertedMatch.total_overs ?? insertedMatch.match_state?.totalOvers ?? (sportKey === "cricket" ? safeOvers : null),
+          match_state: insertedMatch.match_state || initialStatePayload,
         };
 
         setFixturesList((prev) => {
@@ -725,7 +799,7 @@ export default function AdminPage() {
         await addAuditLog(
           "INSERT",
           "matches",
-          `Created ${fixInitialStatus.toUpperCase()} fixture: ${fixSportName} (${fixBracketGender}) ${fixTeamA} vs ${fixTeamB}`,
+          `Created ${fixInitialStatus.toUpperCase()} fixture: ${fixSportName}${sportKey === "cricket" ? ` (${safeOvers} overs)` : ""} (${fixBracketGender}) ${fixTeamA} vs ${fixTeamB}`,
           insertedMatch.id
         );
         showSuccess(
@@ -737,6 +811,49 @@ export default function AdminPage() {
     } finally {
       setIsCreatingFixture(false);
     }
+  };
+
+  // Update configured overs for a Cricket match
+  const updateMatchTotalOvers = async (matchId: string, newOvers: number) => {
+    const target = fixturesList.find((m) => m.id === matchId);
+    if (!target || !Number.isFinite(newOvers) || newOvers < 1 || newOvers > 100) return;
+    const safeOvers = Math.round(newOvers);
+
+    const parsedState = parseCricketState(target.match_state, undefined, undefined, safeOvers);
+    const nextState = { ...parsedState, totalOvers: safeOvers };
+
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (hasSupabaseUrl && navigator.onLine) {
+      const { error } = await (supabase as any)
+        .from("matches")
+        .update({
+          total_overs: safeOvers,
+          match_state: nextState,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", matchId);
+
+      if (error) {
+        if (isMissingMatchColumnError(error)) {
+          showError(
+            "Please run supabase/sport_specific_scoring.sql in Supabase SQL Editor to store Cricket total_overs and match_state."
+          );
+        } else {
+          showError(`Failed to update Cricket overs: ${error.message}`);
+        }
+        return;
+      }
+    }
+
+    setFixturesList((prev) =>
+      prev.map((m) =>
+        m.id === matchId ? { ...m, total_overs: safeOvers, match_state: nextState } : m
+      )
+    );
+    showSuccess(`Updated ${target.team_a_code} vs ${target.team_b_code} to ${safeOvers} overs.`);
   };
 
   // Toggle lock state of fixture & sync with database
@@ -1327,6 +1444,43 @@ export default function AdminPage() {
                   <span>{isCreatingFixture ? "Saving..." : "Create"}</span>
                 </button>
               </div>
+
+              {/* Cricket Overs Configuration Row */}
+              {normalizeSportKey(fixSportName) === "cricket" && (
+                <div className="sm:col-span-2 lg:col-span-4 p-3 rounded-xl bg-blue-50/60 border border-blue-200 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#1E3A8A]">
+                    <Clock className="w-4 h-4" />
+                    <span>Cricket Match Overs Configuration:</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[5, 10, 12, 20].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setFixTotalOvers(preset)}
+                        className={`px-3 py-1 rounded-lg font-mono font-bold text-xs border transition-colors ${
+                          fixTotalOvers === preset
+                            ? "bg-[#1E3A8A] text-white border-[#1E3A8A]"
+                            : "bg-white text-[#0F172A] border-[#E2E8F0] hover:bg-slate-50"
+                        }`}
+                      >
+                        {preset} Overs
+                      </button>
+                    ))}
+                    <div className="flex items-center gap-1.5 ml-1">
+                      <span className="text-[11px] font-semibold text-[#475569]">Custom:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={fixTotalOvers}
+                        onChange={(e) => setFixTotalOvers(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-16 h-8 px-2 text-center rounded-lg bg-white border border-blue-300 font-mono font-bold text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </form>
           </section>
 
@@ -1377,10 +1531,31 @@ export default function AdminPage() {
                     fixturesList.map((f) => (
                       <tr key={f.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3.5 px-4 font-bold text-[#0F172A]">
-                          {f.sport_name}{" "}
-                          <span className="text-[10px] text-slate-500 font-normal">
-                            ({f.bracket_gender.toUpperCase()})
-                          </span>
+                          <div>
+                            {f.sport_name}{" "}
+                            <span className="text-[10px] text-slate-500 font-normal">
+                              ({f.bracket_gender.toUpperCase()})
+                            </span>
+                          </div>
+                          {normalizeSportKey(f.sport_name) === "cricket" && (
+                            <div className="mt-1 flex items-center gap-1 text-[10px] text-[#1E3A8A] font-mono">
+                              <span>Overs:</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                defaultValue={f.total_overs ?? 10}
+                                onBlur={(e) => {
+                                  const nextVal = Number(e.target.value);
+                                  if (nextVal > 0 && nextVal !== (f.total_overs ?? 10)) {
+                                    updateMatchTotalOvers(f.id, nextVal);
+                                  }
+                                }}
+                                className="w-12 h-5 px-1 text-center rounded border border-blue-200 bg-blue-50/50 font-bold"
+                                title="Edit total overs (blur to save)"
+                              />
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 font-extrabold">
                           {f.team_a_code} vs {f.team_b_code}

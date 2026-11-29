@@ -119,14 +119,18 @@ CREATE TABLE IF NOT EXISTS matches (
   mvp_player_id TEXT REFERENCES players(id) ON DELETE SET NULL,
   result_note TEXT,
   is_locked BOOLEAN NOT NULL DEFAULT false,
+  total_overs INTEGER,
+  match_state JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Safely ensure is_locked column exists on matches
+-- Safely ensure is_locked, total_overs & match_state columns exist on matches
 DO $$
 BEGIN
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT false;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS total_overs INTEGER;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS match_state JSONB NOT NULL DEFAULT '{}'::jsonb;
 EXCEPTION WHEN OTHERS THEN
   NULL;
 END $$;
