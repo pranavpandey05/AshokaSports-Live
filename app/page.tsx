@@ -122,11 +122,16 @@ export default function Home() {
           </div>
         )}
 
-        {/* Meet Badge + Live Match Carousel */}
-        <div className="space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-[#D97706]/10 text-[#D97706] border border-[#D97706]/20 whitespace-nowrap">
-            <Trophy className="w-3.5 h-3.5 shrink-0" />
-            <span>Ashoka Sports Club • Annual Sports Meet 2026–27</span>
+        {/* Top Championship Header Strip + Live Match Feed */}
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-[#E2E8F0]">
+            <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-[#0F172A]">
+              AITM Varanasi Sports Championship
+            </h1>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-[#D97706]/10 text-[#D97706] border border-[#D97706]/20 whitespace-nowrap self-start sm:self-auto">
+              <Trophy className="w-3.5 h-3.5 shrink-0" />
+              <span>Ashoka Sports Club • Annual Sports Meet 2026–27</span>
+            </div>
           </div>
 
           <LiveMatchCarousel />

@@ -280,8 +280,10 @@ export function LiveMatchCarousel() {
           ref={scrollContainerRef}
           className={
             matches.length === 1
-              ? "w-full"
-              : "w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x"
+              ? "w-full max-w-full"
+              : matches.length === 2
+              ? "w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x snap-x snap-mandatory md:grid md:grid-cols-2 md:overflow-visible md:pb-0"
+              : "w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x snap-x snap-mandatory"
           }
           style={matches.length === 1 ? undefined : { scrollbarWidth: "none", msOverflowStyle: "none" }}
         >
@@ -294,8 +296,10 @@ export function LiveMatchCarousel() {
               key={match.id}
               className={`${
                 matches.length === 1
-                  ? "w-full"
-                  : "shrink-0 w-[285px] sm:w-[340px]"
+                  ? "w-full max-w-full"
+                  : matches.length === 2
+                  ? "w-full min-w-full sm:min-w-0 sm:w-[340px] md:w-full shrink-0 snap-start"
+                  : "w-full min-w-full sm:min-w-0 sm:w-[340px] shrink-0 snap-start"
               } bg-white border rounded-xl p-4 sm:p-5 shadow-xs flex flex-col justify-between transition-all hover:shadow-md ${
                 isLive
                   ? "border-[#DC2626]/40 ring-1 ring-[#DC2626]/20"
