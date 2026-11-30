@@ -226,7 +226,7 @@ export default function RecordsPage() {
           </div>
 
           <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-            <div className="text-[10px] uppercase font-bold text-slate-500">SAC Convenor</div>
+            <div className="text-[10px] uppercase font-bold text-slate-500">Super Admin</div>
             <div className="font-extrabold text-sm text-[#0F172A] mt-0.5">Mr. Pankaj Kr. Srivastava</div>
             <div className="text-[11px] text-[#475569]">Student Activity Council</div>
           </div>

@@ -1901,7 +1901,7 @@ export default function AdminPage() {
     );
   };
 
-  // Edit Team A / Team B slot or assign BYE before a match starts
+  // Edit Team A / Team B slot before a match starts
   const handleUpdateMatchSlot = async (
     matchId: string,
     side: "A" | "B",
@@ -2297,6 +2297,8 @@ export default function AdminPage() {
     const enabledDraw = sportsList.filter(
       (sp) =>
         sp.format_type !== "podium_heat" &&
+        sp.category_group !== "track" &&
+        sp.category_group !== "field" &&
         isSportEnabledForBracket(sp, drawBracketGender)
     );
     if (enabledDraw.length > 0 && !enabledDraw.some((sp) => sp.name === drawSportName)) {
@@ -4088,7 +4090,7 @@ export default function AdminPage() {
                                 walkoverPickerMatchId === f.id ? (
                                   <div className="inline-flex items-center gap-1 bg-amber-50 border border-amber-300 rounded px-1.5 py-0.5">
                                     <span className="text-[10px] font-bold text-amber-900">W/O:</span>
-                                    {f.team_a_code !== "TBD" && f.team_a_code !== "BYE" && (
+                                    {f.team_a_code !== "TBD" && (
                                       <button
                                         type="button"
                                         onClick={() => handleDeclareWalkover(f.id, "A")}
@@ -4097,7 +4099,7 @@ export default function AdminPage() {
                                         {f.team_a_code}
                                       </button>
                                     )}
-                                    {f.team_b_code !== "TBD" && f.team_b_code !== "BYE" && (
+                                    {f.team_b_code !== "TBD" && (
                                       <button
                                         type="button"
                                         onClick={() => handleDeclareWalkover(f.id, "B")}
