@@ -520,6 +520,53 @@ export function addCricketRosterPlayer(
   return syncBothInningsRosters(next);
 }
 
+/**
+ * Merges database lineup/department players into teamARoster / teamBRoster without
+ * duplicating existing entries or overwriting active scoring stats.
+ */
+export function mergeCricketRosters(
+  state: CricketMatchState,
+  teamAPlayers: Array<{ id?: string; name: string; isCaptain?: boolean }>,
+  teamBPlayers: Array<{ id?: string; name: string; isCaptain?: boolean }>
+): CricketMatchState {
+  const mergeList = (
+    existing: CricketRosterPlayer[],
+    incoming: Array<{ id?: string; name: string; isCaptain?: boolean }>
+  ): { list: CricketRosterPlayer[]; changed: boolean } => {
+    if (incoming.length === 0) return { list: existing, changed: false };
+    const nextList = cloneRoster(existing);
+    const seenNames = new Set(nextList.map((p) => p.name.trim().toLowerCase()));
+    let changed = false;
+
+    for (const p of incoming) {
+      const cleanName = p.name.trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      if (seenNames.has(key)) continue;
+      seenNames.add(key);
+      nextList.push({
+        id: p.id || `crp-db-${Math.random().toString(36).slice(2, 8)}`,
+        name: cleanName,
+        isCaptain: !!p.isCaptain,
+        isWicketkeeper: false,
+      });
+      changed = true;
+    }
+
+    return { list: nextList, changed };
+  };
+
+  const mergedA = mergeList(state.teamARoster, teamAPlayers);
+  const mergedB = mergeList(state.teamBRoster, teamBPlayers);
+  if (!mergedA.changed && !mergedB.changed) return state;
+
+  return syncBothInningsRosters({
+    ...state,
+    teamARoster: mergedA.list,
+    teamBRoster: mergedB.list,
+  });
+}
+
 export function removeCricketRosterPlayer(
   state: CricketMatchState,
   team: "A" | "B",

@@ -33,6 +33,7 @@ import {
   normalizeSportKey,
   parseCricketState,
   parseKabaddiState,
+  mergeCricketRosters,
   getCricketDisplayScores,
   isMissingMatchColumnError,
 } from "@/lib/scoring/sportState";
@@ -306,6 +307,159 @@ export default function ScorerPage() {
       }
     };
   }, []);
+
+  // Load match_lineups + department players for the active match (Team A & Team B)
+  useEffect(() => {
+    const matchId = activeMatch?.id;
+    const teamACode = activeMatch?.team_a_code;
+    const teamBCode = activeMatch?.team_b_code;
+    const teamAId = activeMatch?.team_a_id;
+    const teamBId = activeMatch?.team_b_id;
+
+    if (!matchId || !teamACode || !teamBCode) return;
+
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+    if (!hasSupabaseUrl || !navigator.onLine) return;
+
+    let cancelled = false;
+
+    async function loadMatchPlayersAndLineups() {
+      try {
+        // Resolve canonical department IDs + dept-<code> fallbacks for Team A & Team B
+        const { data: deptsData } = await (supabase as any)
+          .from("departments")
+          .select("id, short_code");
+
+        const idsForCode = (code: string, directId?: string | null): string[] => {
+          const set = new Set<string>();
+          if (directId) set.add(directId);
+          set.add(`dept-${code.toLowerCase().replace(/\./g, "")}`);
+          set.add(code);
+          if (Array.isArray(deptsData)) {
+            for (const d of deptsData) {
+              if (String(d.short_code || "").toUpperCase() === code.toUpperCase() && d.id) {
+                set.add(d.id);
+              }
+            }
+          }
+          return Array.from(set);
+        };
+
+        const teamAIds = idsForCode(teamACode!, teamAId);
+        const teamBIds = idsForCode(teamBCode!, teamBId);
+        const allDeptIds = Array.from(new Set([...teamAIds, ...teamBIds]));
+
+        const [{ data: lineupRows }, { data: deptPlayersRows }] = await Promise.all([
+          (supabase as any)
+            .from("match_lineups")
+            .select(
+              "id, player_id, department_id, is_starting, is_captain, position, player:players(id, full_name, roll_no, academic_year, jersey_no, default_role, department_id)"
+            )
+            .eq("match_id", matchId),
+          allDeptIds.length > 0
+            ? (supabase as any)
+                .from("players")
+                .select("id, full_name, roll_no, academic_year, jersey_no, default_role, department_id")
+                .in("department_id", allDeptIds)
+                .order("full_name", { ascending: true })
+            : Promise.resolve({ data: [] }),
+        ]);
+
+        if (cancelled) return;
+
+        const buildTeamList = (code: string, deptIds: string[]): ScorerPlayer[] => {
+          const deptIdSet = new Set(deptIds.map((x) => x.toLowerCase()));
+          const byKey = new Map<string, ScorerPlayer>();
+
+          // 1. Prioritize players explicitly assigned in match_lineups
+          if (Array.isArray(lineupRows)) {
+            for (const row of lineupRows) {
+              const pDeptId = String(row.department_id || row.player?.department_id || "").toLowerCase();
+              if (!deptIdSet.has(pDeptId)) continue;
+              const p = row.player;
+              if (!p?.full_name) continue;
+              const dedupeKey = String(p.id || p.roll_no || p.full_name).toLowerCase();
+              byKey.set(dedupeKey, {
+                id: p.id || row.player_id || `lu-${row.id}`,
+                full_name: row.is_captain ? `${p.full_name} (c)` : p.full_name,
+                roll_no: p.roll_no || "—",
+                academic_year: p.academic_year || "2nd Year",
+                jersey_no: p.jersey_no ?? null,
+                role: row.position || p.default_role || "Player",
+                is_starting: row.is_starting !== false,
+                department_code: code,
+              });
+            }
+          }
+
+          // 2. Supplement with department players from public.players
+          if (Array.isArray(deptPlayersRows)) {
+            for (const p of deptPlayersRows) {
+              const pDeptId = String(p.department_id || "").toLowerCase();
+              if (!deptIdSet.has(pDeptId)) continue;
+              if (!p?.full_name) continue;
+              const dedupeKey = String(p.id || p.roll_no || p.full_name).toLowerCase();
+              if (byKey.has(dedupeKey)) continue;
+              byKey.set(dedupeKey, {
+                id: p.id,
+                full_name: p.full_name,
+                roll_no: p.roll_no || "—",
+                academic_year: p.academic_year || "2nd Year",
+                jersey_no: p.jersey_no ?? null,
+                role: p.default_role || "Player",
+                is_starting: true,
+                department_code: code,
+              });
+            }
+          }
+
+          return Array.from(byKey.values());
+        };
+
+        const teamAList = buildTeamList(teamACode!, teamAIds);
+        const teamBList = buildTeamList(teamBCode!, teamBIds);
+
+        setPlayersList((prev) => ({
+          ...prev,
+          [teamACode!]: teamAList,
+          [teamBCode!]: teamBList,
+        }));
+      } catch {
+        // Keep existing state on transient error
+      }
+    }
+
+    loadMatchPlayersAndLineups();
+
+    let lineupChannel: any = null;
+    try {
+      lineupChannel = supabase
+        .channel(`scorer-lineup-${matchId}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "match_lineups", filter: `match_id=eq.${matchId}` },
+          () => loadMatchPlayersAndLineups()
+        )
+        .subscribe();
+    } catch {}
+
+    return () => {
+      cancelled = true;
+      if (lineupChannel) {
+        try {
+          supabase.removeChannel(lineupChannel);
+        } catch {}
+      }
+    };
+  }, [
+    activeMatch?.id,
+    activeMatch?.team_a_id,
+    activeMatch?.team_b_id,
+    activeMatch?.team_a_code,
+    activeMatch?.team_b_code,
+  ]);
 
   const pushToQueue = (item: OfflineQueueItem) => {
     try {
@@ -894,11 +1048,24 @@ export default function ScorerPage() {
         {(() => {
           const sportKey = normalizeSportKey(activeMatch.sport_name);
           if (sportKey === "cricket") {
-            const cricketState = parseCricketState(
+            const baseCricketState = parseCricketState(
               activeMatch.match_state,
               activeMatch.team_a_score,
               activeMatch.team_b_score,
               activeMatch.total_overs
+            );
+            const cricketState = mergeCricketRosters(
+              baseCricketState,
+              currentTeamAPlayers.map((p) => ({
+                id: p.id,
+                name: p.full_name.replace(/\s*\(c\)\s*$/i, "").trim(),
+                isCaptain: /\(c\)\s*$/i.test(p.full_name),
+              })),
+              currentTeamBPlayers.map((p) => ({
+                id: p.id,
+                name: p.full_name.replace(/\s*\(c\)\s*$/i, "").trim(),
+                isCaptain: /\(c\)\s*$/i.test(p.full_name),
+              }))
             );
             return (
               <div className="space-y-8">

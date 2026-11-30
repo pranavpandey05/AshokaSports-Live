@@ -2969,8 +2969,6 @@ export default function AdminPage() {
           </div>
           {/* Quick Demo Role Switcher */}
           <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-            <span>Signed in as {currentUserName.split("(")[0]}</span>
-            <span>•</span>
             <button
               onClick={() =>
                 handleSwitchRole(currentUserRole === "super_admin" ? "admin" : "super_admin")
