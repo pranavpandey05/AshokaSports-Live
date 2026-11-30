@@ -284,7 +284,7 @@ export function CricketScorerPanel({
           </div>
         </div>
 
-        {/* Overs Configuration + Undo */}
+        {/* Overs Configuration */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5 bg-white border border-[#E2E8F0] rounded-lg px-2.5 py-1">
             <Clock className="w-3.5 h-3.5 text-[#1E3A8A]" />
@@ -313,16 +313,6 @@ export function CricketScorerPanel({
               aria-label="Custom total overs"
             />
           </div>
-
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={isLocked || state.history.length === 0}
-            className="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-900 border border-amber-300 text-xs font-extrabold flex items-center gap-1.5 transition-colors shadow-2xs"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Undo ({state.history.length})</span>
-          </button>
         </div>
       </div>
 
@@ -597,6 +587,16 @@ export function CricketScorerPanel({
                 </span>
                 <span>•</span>
                 <span>CRR: {crr}</span>
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={isLocked || state.history.length === 0}
+                  className="ml-1 px-3 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-900 border border-amber-300 font-sans text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
+                  title="Undo last ball / action"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Undo ({state.history.length})</span>
+                </button>
               </div>
             </div>
 

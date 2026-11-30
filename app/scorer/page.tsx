@@ -741,11 +741,15 @@ export default function ScorerPage() {
             <h1 className="text-xl sm:text-2xl font-extrabold text-[#0F172A] tracking-tight">
               Ground Volunteer Live Scoring Console
             </h1>
-            {isSuperAdmin && (
+            {isSuperAdmin ? (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-100 text-amber-900 border border-amber-300">
                 Super Admin Full Access
               </span>
-            )}
+            ) : authRole === "admin" ? (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-blue-100 text-blue-900 border border-blue-200">
+                Admin Scorer Access
+              </span>
+            ) : null}
           </div>
           <p className="text-xs text-[#475569] mt-0.5">
             AITM Sports Meet 2026–27 • Official Court & Pitch Scoring Terminal

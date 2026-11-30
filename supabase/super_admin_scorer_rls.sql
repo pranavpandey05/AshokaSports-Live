@@ -67,3 +67,19 @@ CREATE POLICY "Scorers and Admins can update points table"
   TO authenticated
   USING (public.is_scorer_or_above())
   WITH CHECK (public.is_scorer_or_above());
+
+-- 5. Matches Live Scoring Updates: Admin/Super Admin can update all; Scorers on unlocked matches
+ALTER TABLE public.matches ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Scorers can update unlocked matches" ON public.matches;
+CREATE POLICY "Scorers can update unlocked matches"
+  ON public.matches FOR UPDATE
+  TO authenticated
+  USING (
+    public.is_admin_or_above()
+    OR (public.is_scorer_or_above() AND NOT is_locked)
+  )
+  WITH CHECK (
+    public.is_admin_or_above()
+    OR public.is_scorer_or_above()
+  );

@@ -186,7 +186,7 @@ export function Navbar() {
               {/* Official Controls / Login */}
               {authRole ? (
                 <div className="flex items-center gap-1.5">
-                  {(authRole === "scorer" || authRole === "super_admin") && (
+                  {(authRole === "scorer" || authRole === "admin" || authRole === "super_admin") && (
                     <Link
                       href="/scorer"
                       className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
@@ -196,7 +196,7 @@ export function Navbar() {
                       }`}
                     >
                       <Radio className="w-3.5 h-3.5 animate-pulse" />
-                      {authRole === "super_admin" ? "Scorer Panel" : "Scorer Console"}
+                      {authRole === "scorer" ? "Scorer Console" : "Scorer Panel"}
                     </Link>
                   )}
                   {authRole !== "scorer" && (
@@ -365,7 +365,7 @@ export function Navbar() {
               <div className="lg:hidden shrink-0 flex items-center gap-1.5">
                 {authRole ? (
                   <>
-                    {(authRole === "scorer" || authRole === "super_admin") && (
+                    {(authRole === "scorer" || authRole === "admin" || authRole === "super_admin") && (
                       <Link
                         href="/scorer"
                         className="h-9 px-2 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/20 text-[#DC2626] text-xs font-bold flex items-center gap-1 shadow-2xs"
