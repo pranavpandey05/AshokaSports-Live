@@ -122,8 +122,15 @@ export default function Home() {
           </div>
         )}
 
-        {/* Live Match Carousel — First at the top */}
-        <LiveMatchCarousel />
+        {/* Meet Badge + Live Match Carousel */}
+        <div className="space-y-3">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-[#D97706]/10 text-[#D97706] border border-[#D97706]/20 whitespace-nowrap">
+            <Trophy className="w-3.5 h-3.5 shrink-0" />
+            <span>Ashoka Sports Club • Annual Sports Meet 2026–27</span>
+          </div>
+
+          <LiveMatchCarousel />
+        </div>
 
         {/* Compact Quick Metrics Strip */}
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
