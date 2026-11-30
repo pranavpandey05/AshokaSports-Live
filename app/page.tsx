@@ -122,65 +122,48 @@ export default function Home() {
           </div>
         )}
 
-        {/* Hero Welcome Banner */}
-        <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs">
-          <div className="max-w-3xl space-y-3">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#D97706]/10 text-[#D97706] border border-[#D97706]/20">
-              <Trophy className="w-3.5 h-3.5" />
-              Ashoka Sports Club • Annual Sports Meet 2026–27
-            </div>
-            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A]">
-              Official Sports Portal of AITM Varanasi
-            </h1>
-            <p className="text-sm sm:text-base text-[#475569] leading-relaxed">
-              Real-time match scores, tournament brackets, verified student athlete rosters, and
-              departmental points standings across all 14 academic faculties.
-            </p>
-          </div>
+        {/* Live Match Carousel — First at the top */}
+        <LiveMatchCarousel />
 
-          {/* Quick Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-8 pt-6 border-t border-[#E2E8F0]">
-            <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
-                <Activity className="w-4 h-4 text-[#1E3A8A]" />
-                Live Matches
-              </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
-                {String(liveCount).padStart(2, "0")}
-              </div>
+        {/* Compact Quick Metrics Strip */}
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+          <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0] shadow-xs">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
+              <Activity className="w-4 h-4 text-[#1E3A8A]" />
+              Live Matches
             </div>
-            <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
-                <Calendar className="w-4 h-4 text-[#D97706]" />
-                Sporting Events
-              </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
-                19
-              </div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
+              {String(liveCount).padStart(2, "0")}
             </div>
-            <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
-                <Users className="w-4 h-4 text-[#059669]" />
-                AITM Teams
-              </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
-                14
-              </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0] shadow-xs">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
+              <Calendar className="w-4 h-4 text-[#D97706]" />
+              Sporting Events
             </div>
-            <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
-                <Award className="w-4 h-4 text-[#7C3AED]" />
-                Medals Awarded
-              </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
-                {String(medalsCount).padStart(2, "0")}
-              </div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
+              19
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0] shadow-xs">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
+              <Users className="w-4 h-4 text-[#059669]" />
+              AITM Teams
+            </div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
+              14
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0] shadow-xs">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#475569]">
+              <Award className="w-4 h-4 text-[#7C3AED]" />
+              Medals Awarded
+            </div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-[#0F172A] mt-1">
+              {String(medalsCount).padStart(2, "0")}
             </div>
           </div>
         </section>
-
-        {/* Live Match Carousel */}
-        <LiveMatchCarousel />
 
         {/* 14-Department Championship Leaderboard */}
         <OverallLeaderboard />
