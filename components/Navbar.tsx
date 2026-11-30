@@ -163,14 +163,14 @@ export function Navbar() {
             </Link>
 
             {/* Center: Desktop Navigation Links */}
-            <nav className="hidden lg:flex items-center gap-1 xl:gap-2">
+            <nav className="hidden lg:flex items-center gap-1 xl:gap-1.5 shrink-0">
               {navLinks.map((link) => {
                 const isActive = pathname === link.href;
                 return (
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
                       isActive
                         ? "bg-[#1E3A8A]/10 text-[#1E3A8A] font-bold"
                         : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100/70"
@@ -181,34 +181,34 @@ export function Navbar() {
                 );
               })}
 
-              <div className="h-4 w-px bg-[#E2E8F0] mx-1"></div>
+              <div className="h-4 w-px bg-[#E2E8F0] mx-1 shrink-0"></div>
 
               {/* Official Controls / Login */}
               {authRole ? (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {(authRole === "scorer" || authRole === "admin" || authRole === "super_admin") && (
                     <Link
                       href="/scorer"
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all ${
                         pathname === "/scorer"
                           ? "bg-[#DC2626]/10 text-[#DC2626] border border-[#DC2626]/20 font-bold"
                           : "text-[#DC2626] hover:bg-[#DC2626]/5"
                       }`}
                     >
-                      <Radio className="w-3.5 h-3.5 animate-pulse" />
+                      <Radio className="w-3.5 h-3.5 animate-pulse shrink-0" />
                       {authRole === "scorer" ? "Scorer Console" : "Scorer Panel"}
                     </Link>
                   )}
                   {authRole !== "scorer" && (
                     <Link
                       href="/admin"
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all ${
                         pathname === "/admin"
                           ? "bg-[#D97706]/10 text-[#D97706] border border-[#D97706]/20 font-bold"
                           : "text-[#D97706] hover:bg-[#D97706]/5"
                       }`}
                     >
-                      <Shield className="w-3.5 h-3.5 text-[#D97706]" />
+                      <Shield className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
                       {authRole === "super_admin" ? "Super Admin" : "Admin Panel"}
                     </Link>
                   )}
@@ -216,7 +216,7 @@ export function Navbar() {
                     type="button"
                     onClick={handleSignOut}
                     title="Sign Out"
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors shrink-0"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                   </button>
@@ -224,18 +224,18 @@ export function Navbar() {
               ) : (
                 <Link
                   href="/login"
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-[#1E3A8A] bg-[#1E3A8A]/10 hover:bg-[#1E3A8A] hover:text-white border border-[#1E3A8A]/20 transition-all flex items-center gap-1.5 shadow-xs"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 text-[#1E3A8A] bg-[#1E3A8A]/10 hover:bg-[#1E3A8A] hover:text-white border border-[#1E3A8A]/20 transition-all flex items-center gap-1.5 shadow-xs"
                 >
-                  <Lock className="w-3.5 h-3.5" />
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span>Official Login</span>
                 </Link>
               )}
             </nav>
 
             {/* Right: Player Search (Desktop) & "My Dept" Dropdown */}
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 shrink-0">
               {/* Desktop Global Search Bar */}
-              <div className="hidden md:block w-56 md:w-64">
+              <div className="hidden md:block w-44 xl:w-56">
                 <PlayerSearchBar />
               </div>
 

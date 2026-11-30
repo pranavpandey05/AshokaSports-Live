@@ -234,8 +234,8 @@ export function LiveMatchCarousel() {
           )}
         </div>
 
-        {/* Carousel Scroll Controls (visible only when matches exist) */}
-        {matches.length > 0 && (
+        {/* Carousel Scroll Controls (visible only when multiple matches exist) */}
+        {matches.length > 1 && (
           <div className="flex items-center gap-2">
             <button
               onClick={() => scroll("left")}
@@ -255,7 +255,7 @@ export function LiveMatchCarousel() {
         )}
       </div>
 
-      {/* Horizontal Carousel Track or Clean Empty State */}
+      {/* Horizontal Carousel Track (or full-width card when 1 match) or Clean Empty State */}
       {matches.length === 0 ? (
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-7 text-center space-y-2 shadow-xs">
           <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
@@ -278,8 +278,12 @@ export function LiveMatchCarousel() {
       ) : (
         <div
           ref={scrollContainerRef}
-          className="w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x"
-          style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+          className={
+            matches.length === 1
+              ? "w-full"
+              : "w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x"
+          }
+          style={matches.length === 1 ? undefined : { scrollbarWidth: "none", msOverflowStyle: "none" }}
         >
         {matches.map((match) => {
           const isLive = match.status === "live";
@@ -288,7 +292,11 @@ export function LiveMatchCarousel() {
           return (
             <div
               key={match.id}
-              className={`shrink-0 w-[280px] xs:w-80 sm:w-[325px] bg-white border rounded-xl p-4 sm:p-5 shadow-xs flex flex-col justify-between transition-all hover:shadow-md ${
+              className={`${
+                matches.length === 1
+                  ? "w-full"
+                  : "shrink-0 w-[285px] sm:w-[340px]"
+              } bg-white border rounded-xl p-4 sm:p-5 shadow-xs flex flex-col justify-between transition-all hover:shadow-md ${
                 isLive
                   ? "border-[#DC2626]/40 ring-1 ring-[#DC2626]/20"
                   : "border-[#E2E8F0] hover:border-slate-300"

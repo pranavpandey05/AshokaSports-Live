@@ -135,7 +135,7 @@ export function OverallLeaderboard() {
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-[#475569] mt-1">
-            Real-time standings across all 14 academic departments based on official medal tallies (Gold = 10, Silver = 8, Bronze = 5).
+            Real-time standings across all 14 academic departments based on official medal tallies.
           </p>
         </div>
 

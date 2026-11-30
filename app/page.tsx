@@ -85,7 +85,7 @@ export default function Home() {
   }, []);
 
   return (
-    <div className="space-y-6 sm:space-y-8">
+    <div className="space-y-6 sm:space-y-8 overflow-x-hidden">
       {/* Official Rulebook & Directive Notice Ticker */}
       <NoticeTicker />
 
