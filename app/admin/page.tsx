@@ -198,6 +198,24 @@ export default function AdminPage() {
   const [newPlayerPosition, setNewPlayerPosition] = useState<string>("");
   const [newPlayerIsCaptain, setNewPlayerIsCaptain] = useState<boolean>(false);
 
+  // Upload Department Teams state (strictly scoped to activePlayerDeptCode)
+  const [teamUploadMode, setTeamUploadMode] = useState<"single" | "bulk">("single");
+  const [teamUploadSport, setTeamUploadSport] = useState<string>("Cricket");
+  const [teamUploadBracket, setTeamUploadBracket] = useState<"boys" | "girls">("boys");
+  const [teamUploadName, setTeamUploadName] = useState<string>("");
+  const [teamUploadPlayersText, setTeamUploadPlayersText] = useState<string>("");
+  const [bulkTeamsText, setBulkTeamsText] = useState<string>("");
+  const [isUploadingTeams, setIsUploadingTeams] = useState<boolean>(false);
+  const [uploadedDeptTeams, setUploadedDeptTeams] = useState<Array<{
+    id: string;
+    department_code: string;
+    sport_name: string;
+    bracket_gender: "boys" | "girls";
+    team_name: string;
+    players: string[];
+    created_at: string;
+  }>>([]);
+
   // Canonical DB lookup maps for departments & sports
   const [deptIdByCode, setDeptIdByCode] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
@@ -2640,6 +2658,217 @@ export default function AdminPage() {
     showSuccess("Removed player from match lineup.");
   };
 
+  // Load saved department teams from localStorage on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = JSON.parse(localStorage.getItem("ashoka_dept_teams_v1") || "[]");
+      if (Array.isArray(saved)) {
+        setUploadedDeptTeams(saved);
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }, []);
+
+  const persistUploadedTeams = (next: typeof uploadedDeptTeams) => {
+    setUploadedDeptTeams(next);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("ashoka_dept_teams_v1", JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
+  // Register any players that include a roll number in "Name (ROLL)" or "Name - ROLL" format
+  const syncParsedPlayersToSupabase = async (
+    playerEntries: string[],
+    deptCode: string,
+    bracketGender: "boys" | "girls"
+  ) => {
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+    if (!hasSupabaseUrl || !navigator.onLine) return;
+
+    const activeDeptId =
+      deptIdByCode[deptCode.toUpperCase()] ||
+      `dept-${deptCode.toLowerCase().replace(/\./g, "")}`;
+
+    for (const rawEntry of playerEntries) {
+      const matchParen = rawEntry.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+      const matchDash = rawEntry.match(/^(.+?)\s*-\s*([A-Z0-9]+)\s*$/i);
+      const name = (matchParen?.[1] || matchDash?.[1] || "").trim();
+      const roll = (matchParen?.[2] || matchDash?.[2] || "").trim().toUpperCase();
+      if (!name || !roll) continue;
+
+      try {
+        const { data: existing } = await (supabase as any)
+          .from("players")
+          .select("id")
+          .eq("roll_no", roll)
+          .maybeSingle();
+
+        if (!existing) {
+          const { data: inserted } = await (supabase as any)
+            .from("players")
+            .insert({
+              full_name: name,
+              roll_no: roll,
+              department_id: activeDeptId,
+              academic_year: "2nd Year",
+              gender: bracketGender,
+            })
+            .select("id, full_name, roll_no, academic_year, gender, jersey_no, default_role")
+            .maybeSingle();
+
+          if (inserted) {
+            setDeptPlayersList((prev) =>
+              [...prev, inserted].sort((a, b) => a.full_name.localeCompare(b.full_name))
+            );
+          }
+        }
+      } catch {
+        // Continue with remaining players
+      }
+    }
+  };
+
+  const handleUploadSingleDeptTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = teamUploadName.trim();
+    if (!trimmedName) {
+      showError("Please enter a team / squad name.");
+      return;
+    }
+
+    const parsedPlayers = teamUploadPlayersText
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setIsUploadingTeams(true);
+    try {
+      await syncParsedPlayersToSupabase(parsedPlayers, activePlayerDeptCode, teamUploadBracket);
+
+      const newTeam = {
+        id: `team-${Date.now()}`,
+        department_code: activePlayerDeptCode,
+        sport_name: teamUploadSport,
+        bracket_gender: teamUploadBracket,
+        team_name: trimmedName,
+        players: parsedPlayers,
+        created_at: new Date().toLocaleDateString(),
+      };
+
+      persistUploadedTeams([newTeam, ...uploadedDeptTeams]);
+      await addAuditLog(
+        "INSERT",
+        "department_teams",
+        `Uploaded ${activePlayerDeptCode} team "${trimmedName}" for ${teamUploadSport} (${teamUploadBracket.toUpperCase()}) with ${parsedPlayers.length} player(s)`
+      );
+
+      setTeamUploadName("");
+      setTeamUploadPlayersText("");
+      showSuccess(`Uploaded ${activePlayerDeptCode} team "${trimmedName}" for ${teamUploadSport}.`);
+    } finally {
+      setIsUploadingTeams(false);
+    }
+  };
+
+  const handleBulkTeamsCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setBulkTeamsText(text);
+      showSuccess(`Loaded "${file.name}" — click Upload Bulk Teams to save.`);
+    } catch {
+      showError("Unable to read the selected file.");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleUploadBulkDeptTeams = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lines = bulkTeamsText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lines.length === 0) {
+      showError("Paste or upload at least one team row.");
+      return;
+    }
+
+    setIsUploadingTeams(true);
+    try {
+      const newEntries: typeof uploadedDeptTeams = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        // Skip header row if present
+        if (i === 0 && line.toLowerCase().startsWith("sport")) continue;
+
+        const parts = line.split(",").map((p) => p.trim());
+        if (parts.length < 3) continue;
+
+        const sportName = parts[0] || teamUploadSport;
+        const bracketRaw = (parts[1] || "boys").toLowerCase();
+        const bracketGender: "boys" | "girls" =
+          bracketRaw.includes("girl") ? "girls" : "boys";
+        const teamName = parts[2];
+        const playersRaw = parts.slice(3).join(",");
+        const players = playersRaw
+          ? playersRaw
+              .split(/[;|]+/)
+              .map((p) => p.trim())
+              .filter(Boolean)
+          : [];
+
+        if (!teamName) continue;
+
+        await syncParsedPlayersToSupabase(players, activePlayerDeptCode, bracketGender);
+
+        newEntries.push({
+          id: `team-${Date.now()}-${i}`,
+          department_code: activePlayerDeptCode,
+          sport_name: sportName,
+          bracket_gender: bracketGender,
+          team_name: teamName,
+          players,
+          created_at: new Date().toLocaleDateString(),
+        });
+      }
+
+      if (newEntries.length === 0) {
+        showError("No valid rows found. Format: Sport, Bracket, Team Name, Player1; Player2");
+        return;
+      }
+
+      persistUploadedTeams([...newEntries, ...uploadedDeptTeams]);
+      await addAuditLog(
+        "INSERT",
+        "department_teams",
+        `Bulk uploaded ${newEntries.length} team(s) for ${activePlayerDeptCode}`
+      );
+
+      setBulkTeamsText("");
+      showSuccess(`Uploaded ${newEntries.length} team(s) for ${activePlayerDeptCode}.`);
+    } finally {
+      setIsUploadingTeams(false);
+    }
+  };
+
+  const handleDeleteUploadedTeam = (teamId: string) => {
+    const next = uploadedDeptTeams.filter((t) => t.id !== teamId);
+    persistUploadedTeams(next);
+    showSuccess("Removed team entry.");
+  };
+
   const pendingRequests = officialsList.filter((o) => o.approval_status === "pending");
   const pendingAdminCount = pendingRequests.filter((o) => o.role === "admin").length;
   const pendingScorerCount = pendingRequests.filter((o) => o.role === "scorer").length;
@@ -3486,11 +3715,8 @@ export default function AdminPage() {
             <div className="p-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
                 <h3 className="font-extrabold text-base text-[#0F172A]">
-                  Active Fixtures & Unlocking Control
+                  Active Fixtures &amp; Unlocking Control
                 </h3>
-                <p className="text-xs text-[#475569] mt-0.5">
-                  Filter by sport &amp; bracket to manage each event cleanly without cross-sport clutter.
-                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <select
@@ -3965,11 +4191,6 @@ export default function AdminPage() {
                     Department Match Players — {activePlayerDeptCode}
                   </h2>
                 </div>
-                <p className="text-xs text-[#475569] mt-0.5">
-                  {currentUserRole === "admin"
-                    ? `Scoped strictly to your assigned department (${userDepartment}). Add and manage players for ${userDepartment} matches.`
-                    : "Select a department and match to manage its player lineup."}
-                </p>
               </div>
 
               {currentUserRole === "super_admin" ? (
@@ -4206,6 +4427,191 @@ export default function AdminPage() {
               </>
             )}
           </section>
+
+          {/* Upload Department Teams (Single Entry & Bulk CSV/Paste — Strictly scoped to activePlayerDeptCode) */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#1E3A8A]" />
+                <h2 className="text-base font-extrabold text-[#0F172A]">
+                  Upload Department Teams — {activePlayerDeptCode}
+                </h2>
+              </div>
+
+              <div className="inline-flex rounded-lg bg-slate-100 p-1 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setTeamUploadMode("single")}
+                  className={`px-3 py-1.5 rounded-md transition-colors ${
+                    teamUploadMode === "single"
+                      ? "bg-white text-[#1E3A8A] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Single Team
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTeamUploadMode("bulk")}
+                  className={`px-3 py-1.5 rounded-md transition-colors ${
+                    teamUploadMode === "bulk"
+                      ? "bg-white text-[#1E3A8A] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Bulk Upload (.CSV / Paste)
+                </button>
+              </div>
+            </div>
+
+            {teamUploadMode === "single" ? (
+              <form onSubmit={handleUploadSingleDeptTeam} className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Sport</label>
+                    <select
+                      value={teamUploadSport}
+                      onChange={(e) => setTeamUploadSport(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                    >
+                      {sportsList.map((sp) => (
+                        <option key={sp.id} value={sp.name}>
+                          {sp.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Bracket</label>
+                    <select
+                      value={teamUploadBracket}
+                      onChange={(e) => setTeamUploadBracket(e.target.value as "boys" | "girls")}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                    >
+                      <option value="boys">Boys Bracket</option>
+                      <option value="girls">Girls Bracket</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-[#0F172A] mb-1">Team / Squad Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={teamUploadName}
+                      onChange={(e) => setTeamUploadName(e.target.value)}
+                      placeholder={`e.g. ${activePlayerDeptCode} XI`}
+                      className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#0F172A] mb-1">
+                    Players (comma or newline separated — optional Roll No in parentheses)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={teamUploadPlayersText}
+                    onChange={(e) => setTeamUploadPlayersText(e.target.value)}
+                    placeholder={`Aman Verma (2026${activePlayerDeptCode.replace(/\./g, "")}014), Rohit Singh, ...`}
+                    className="w-full p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-medium"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isUploadingTeams}
+                  className="px-4 py-2 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isUploadingTeams ? "Uploading..." : "Upload Team"}</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleUploadBulkDeptTeams} className="space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-bold text-[#0F172A]">
+                    CSV Format: <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">Sport, Bracket, Team Name, Player1; Player2</code>
+                  </label>
+                  <label className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F172A] font-bold cursor-pointer">
+                    <span>Choose .CSV / .TXT File</span>
+                    <input
+                      type="file"
+                      accept=".csv,.txt"
+                      onChange={handleBulkTeamsCsvFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={bulkTeamsText}
+                  onChange={(e) => setBulkTeamsText(e.target.value)}
+                  placeholder={`Sport, Bracket, Team Name, Players\nCricket, Boys, ${activePlayerDeptCode} Strikers, Aman Verma (2026${activePlayerDeptCode.replace(/\./g, "")}014); Rohit Singh\nFootball, Girls, ${activePlayerDeptCode} United, Priya Sharma; Ananya Verma`}
+                  className="w-full p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-mono text-xs"
+                />
+
+                <button
+                  type="submit"
+                  disabled={isUploadingTeams}
+                  className="px-4 py-2 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isUploadingTeams ? "Uploading..." : "Upload Bulk Teams"}</span>
+                </button>
+              </form>
+            )}
+
+            {/* Uploaded Teams List for activePlayerDeptCode */}
+            {(() => {
+              const deptTeams = uploadedDeptTeams.filter(
+                (t) => t.department_code === activePlayerDeptCode
+              );
+              if (deptTeams.length === 0) return null;
+              return (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#475569]">
+                    Uploaded {activePlayerDeptCode} Teams ({deptTeams.length})
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {deptTeams.map((team) => (
+                      <div
+                        key={team.id}
+                        className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-start justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-extrabold text-xs text-[#0F172A]">
+                              {team.team_name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-[#1E3A8A] border border-blue-200">
+                              {team.sport_name} • {team.bracket_gender === "boys" ? "Boys" : "Girls"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate">
+                            {team.players.length > 0
+                              ? `${team.players.length} players: ${team.players.join(", ")}`
+                              : "No players listed"}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteUploadedTeam(team.id)}
+                          className="p-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shrink-0"
+                          title="Remove team"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </section>
         </div>
       )}
 
@@ -4217,11 +4623,8 @@ export default function AdminPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
-                  Bracket Placement Manager (Boys / Girls / Common)
+                  Bracket Placement Manager
                 </h2>
-                <p className="text-xs text-[#475569] mt-0.5">
-                  Configure which tournament brackets each sport appears in across Points Table, Fixtures, and Match Scheduling.
-                </p>
               </div>
 
               <div className="flex items-center gap-2 flex-wrap text-[11px] font-bold">
@@ -4333,11 +4736,8 @@ export default function AdminPage() {
           <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-6">
             <div className="pb-4 border-b border-slate-100">
               <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A]">
-                Register New Sport / Event in AITM Database
+                Register New Sport / Event
               </h2>
-              <p className="text-xs text-[#475569] mt-0.5">
-                Specify bracket placement, scoring points, squad limits, and official rule summaries.
-              </p>
             </div>
 
           <form onSubmit={handleAddSport} className="space-y-6 text-xs">
@@ -4492,11 +4892,16 @@ export default function AdminPage() {
 
       {/* TAB 3: PODIUM RESULTS ENTRY */}
       {activeTab === "podium" && (() => {
-        const podiumBracketSports = sportsList.filter((sp) =>
+        const isIndividualPodiumEvent = (sp: Sport) =>
+          sp.format_type === "podium_heat" ||
+          sp.category_group === "track" ||
+          sp.category_group === "field";
+        const allPodiumSports = sportsList.filter(isIndividualPodiumEvent);
+        const podiumBracketSports = allPodiumSports.filter((sp) =>
           isSportEnabledForBracket(sp, podiumGender)
         );
         const eventOptions =
-          podiumBracketSports.length > 0 ? podiumBracketSports : sportsList;
+          podiumBracketSports.length > 0 ? podiumBracketSports : allPodiumSports;
 
         const scopedFixtures = fixturesList.filter(
           (f) =>
@@ -4553,7 +4958,7 @@ export default function AdminPage() {
                     setGoldDept("");
                     setSilverDept("");
                     setBronzeDept("");
-                    const nextSports = sportsList.filter((sp) =>
+                    const nextSports = allPodiumSports.filter((sp) =>
                       isSportEnabledForBracket(sp, nextGender)
                     );
                     if (
@@ -4771,13 +5176,9 @@ export default function AdminPage() {
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-[#1E3A8A]" />
                     <h3 className="font-extrabold text-base text-[#0F172A]">
-                      Assign Official Role & Credential Hint
+                      Assign Official Role &amp; Credential Hint
                     </h3>
                   </div>
-                  <p className="text-xs text-[#475569] mt-0.5">
-                    Directly provision an approved Admin or Scorer entry and store an Initial Password / Access PIN in{" "}
-                    <code className="font-mono text-[11px] bg-slate-100 px-1 rounded">user_roles.notes</code>.
-                  </p>
                 </div>
               </div>
               <form onSubmit={handleDirectAssignOfficial} className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
@@ -4868,10 +5269,6 @@ export default function AdminPage() {
                     Pending Access Approvals ({pendingRequests.length})
                   </h3>
                 </div>
-                <p className="text-xs text-[#475569] mt-0.5">
-                  Review registrations from department coordinators and student volunteers.
-                  Super Admins approve all tiers; Department Admins approve Ground Scorers.
-                </p>
               </div>
 
               {currentUserRole === "admin" && (
@@ -5003,12 +5400,9 @@ export default function AdminPage() {
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#1E3A8A]" />
                 <h3 className="font-extrabold text-base text-[#0F172A]">
-                  Active Officials Roster & Role Governance
+                  Active Officials Roster &amp; Governance
                 </h3>
               </div>
-              <p className="text-xs text-[#475569] mt-0.5">
-                All ratified Super Admins, branch coordinators, and volunteer scorers.
-              </p>
             </div>
 
             {isLoadingOfficials ? (
