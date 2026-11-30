@@ -30,9 +30,17 @@ import {
   ArrowLeftRight,
   Shuffle,
   Sparkles,
+  Megaphone,
 } from "lucide-react";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS, KNOCKOUT_STAGES, isSportEnabledForBracket } from "@/lib/constants/sports";
+import {
+  DEFAULT_OFFICIAL_DIRECTIVES,
+  DIRECTIVE_TAG_PRESETS,
+  DIRECTIVES_STORAGE_KEY,
+  DIRECTIVES_UPDATED_EVENT,
+  OfficialDirectiveItem,
+} from "@/lib/constants/directives";
 import { Sport } from "@/types/database";
 import { supabase } from "@/lib/supabase/client";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
@@ -142,7 +150,7 @@ function getDefaultLocalDateTime(): string {
 }
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<"fixtures" | "players" | "add_sport" | "podium" | "approvals" | "audit">("fixtures");
+  const [activeTab, setActiveTab] = useState<"fixtures" | "players" | "directives" | "add_sport" | "podium" | "approvals" | "audit">("fixtures");
   const [notification, setNotification] = useState<string | null>(null);
   const [errorNotification, setErrorNotification] = useState<string | null>(null);
 
@@ -215,6 +223,16 @@ export default function AdminPage() {
     players: string[];
     created_at: string;
   }>>([]);
+
+  // Official Directives / Announcements state
+  const [directivesList, setDirectivesList] = useState<OfficialDirectiveItem[]>(DEFAULT_OFFICIAL_DIRECTIVES);
+  const [isLoadingDirectives, setIsLoadingDirectives] = useState<boolean>(false);
+  const [newDirectiveMessage, setNewDirectiveMessage] = useState<string>("");
+  const [newDirectiveTag, setNewDirectiveTag] = useState<string>("Update");
+  const [isSavingDirective, setIsSavingDirective] = useState<boolean>(false);
+  const [editingDirectiveId, setEditingDirectiveId] = useState<string | null>(null);
+  const [editingDirectiveMsg, setEditingDirectiveMsg] = useState<string>("");
+  const [editingDirectiveTag, setEditingDirectiveTag] = useState<string>("Update");
 
   // Canonical DB lookup maps for departments & sports
   const [deptIdByCode, setDeptIdByCode] = useState<Record<string, string>>(() => {
@@ -2871,6 +2889,197 @@ export default function AdminPage() {
     showSuccess("Removed team entry.");
   };
 
+  // Official Directives persistence & sync helpers
+  const persistDirectivesLocally = (next: OfficialDirectiveItem[]) => {
+    setDirectivesList(next);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(DIRECTIVES_STORAGE_KEY, JSON.stringify(next));
+        window.dispatchEvent(new Event(DIRECTIVES_UPDATED_EVENT));
+      } catch {}
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchDirectives() {
+      setIsLoadingDirectives(true);
+      const hasSupabaseUrl =
+        !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+        process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+      if (hasSupabaseUrl && navigator.onLine) {
+        try {
+          const { data, error } = await (supabase as any)
+            .from("announcements")
+            .select("id, message, tag, is_active, created_by, created_at")
+            .order("created_at", { ascending: false });
+
+          if (!cancelled && !error && Array.isArray(data)) {
+            setDirectivesList(data);
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem(DIRECTIVES_STORAGE_KEY, JSON.stringify(data));
+              } catch {}
+            }
+            setIsLoadingDirectives(false);
+            return;
+          }
+        } catch {
+          // Fall back to localStorage below
+        }
+      }
+
+      if (!cancelled && typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem(DIRECTIVES_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              setDirectivesList(parsed);
+            }
+          }
+        } catch {}
+      }
+      if (!cancelled) setIsLoadingDirectives(false);
+    }
+
+    fetchDirectives();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleCreateDirective = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedMsg = newDirectiveMessage.trim();
+    const trimmedTag = newDirectiveTag.trim() || "Update";
+    if (!trimmedMsg) {
+      showError("Please enter an official directive message.");
+      return;
+    }
+
+    setIsSavingDirective(true);
+    setErrorNotification(null);
+
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    try {
+      let createdItem: OfficialDirectiveItem = {
+        id: `dir-${Date.now()}`,
+        message: trimmedMsg,
+        tag: trimmedTag,
+        is_active: true,
+        created_by: currentUserName,
+        created_at: new Date().toISOString(),
+      };
+
+      if (hasSupabaseUrl && navigator.onLine) {
+        const { data, error } = await (supabase as any)
+          .from("announcements")
+          .insert({
+            message: trimmedMsg,
+            tag: trimmedTag,
+            is_active: true,
+            created_by: currentUserName,
+          })
+          .select("id, message, tag, is_active, created_by, created_at")
+          .single();
+
+        if (!error && data) {
+          createdItem = data;
+        }
+      }
+
+      persistDirectivesLocally([createdItem, ...directivesList]);
+      await addAuditLog(
+        "INSERT",
+        "announcements",
+        `Published Official Directive [${trimmedTag}]: ${trimmedMsg}`
+      );
+      setNewDirectiveMessage("");
+      setNewDirectiveTag("Update");
+      showSuccess("Published Official Directive to the Home banner.");
+    } finally {
+      setIsSavingDirective(false);
+    }
+  };
+
+  const handleSaveDirectiveEdit = async (id: string) => {
+    const trimmedMsg = editingDirectiveMsg.trim();
+    const trimmedTag = editingDirectiveTag.trim() || "Update";
+    if (!trimmedMsg) {
+      showError("Directive message cannot be empty.");
+      return;
+    }
+
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (hasSupabaseUrl && navigator.onLine) {
+      await (supabase as any)
+        .from("announcements")
+        .update({
+          message: trimmedMsg,
+          tag: trimmedTag,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", id);
+    }
+
+    const next = directivesList.map((d) =>
+      d.id === id ? { ...d, message: trimmedMsg, tag: trimmedTag } : d
+    );
+    persistDirectivesLocally(next);
+    setEditingDirectiveId(null);
+    setEditingDirectiveMsg("");
+    showSuccess("Updated Official Directive.");
+  };
+
+  const handleToggleDirectiveActive = async (item: OfficialDirectiveItem) => {
+    const nextActive = !item.is_active;
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (hasSupabaseUrl && navigator.onLine) {
+      await (supabase as any)
+        .from("announcements")
+        .update({
+          is_active: nextActive,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", item.id);
+    }
+
+    const next = directivesList.map((d) =>
+      d.id === item.id ? { ...d, is_active: nextActive } : d
+    );
+    persistDirectivesLocally(next);
+    showSuccess(nextActive ? "Directive activated on Home banner." : "Directive paused.");
+  };
+
+  const handleDeleteDirective = async (item: OfficialDirectiveItem) => {
+    if (!confirm("Delete this Official Directive?")) return;
+
+    const hasSupabaseUrl =
+      !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (hasSupabaseUrl && navigator.onLine) {
+      await (supabase as any).from("announcements").delete().eq("id", item.id);
+    }
+
+    const next = directivesList.filter((d) => d.id !== item.id);
+    persistDirectivesLocally(next);
+    await addAuditLog("DELETE", "announcements", `Deleted Official Directive (${item.id})`);
+    showSuccess("Deleted Official Directive.");
+  };
+
   const pendingRequests = officialsList.filter((o) => o.approval_status === "pending");
   const pendingAdminCount = pendingRequests.filter((o) => o.role === "admin").length;
   const pendingScorerCount = pendingRequests.filter((o) => o.role === "scorer").length;
@@ -3056,6 +3265,21 @@ export default function AdminPage() {
           <span>Department Match Players</span>
           <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-50 text-[#1E3A8A] border border-blue-200">
             {activePlayerDeptCode}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("directives")}
+          className={`py-3 px-4 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-2 ${
+            activeTab === "directives"
+              ? "border-[#1E3A8A] text-[#1E3A8A]"
+              : "border-transparent text-[#475569] hover:text-[#0F172A]"
+          }`}
+        >
+          <Megaphone className="w-4 h-4" />
+          <span>Official Directives</span>
+          <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">
+            {directivesList.filter((d) => d.is_active).length}
           </span>
         </button>
 
@@ -4611,6 +4835,195 @@ export default function AdminPage() {
                 </div>
               );
             })()}
+          </section>
+        </div>
+      )}
+
+      {/* TAB: OFFICIAL DIRECTIVES / ANNOUNCEMENTS */}
+      {activeTab === "directives" && (
+        <div className="space-y-6">
+          {/* Post Official Directive Composer */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-4">
+            <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+              <Megaphone className="w-4 h-4 text-amber-700" />
+              <h2 className="text-base font-extrabold text-[#0F172A]">
+                Post Official Directive
+              </h2>
+            </div>
+
+            <form onSubmit={handleCreateDirective} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end text-xs">
+              <div className="sm:col-span-7">
+                <label className="block font-bold text-[#0F172A] mb-1">
+                  Directive / Announcement Message *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newDirectiveMessage}
+                  onChange={(e) => setNewDirectiveMessage(e.target.value)}
+                  placeholder="e.g. Cricket Semifinal shifted to Main Ground at 2:30 PM."
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-medium text-[#0F172A]"
+                />
+              </div>
+
+              <div className="sm:col-span-3">
+                <label className="block font-bold text-[#0F172A] mb-1">
+                  Badge / Tag
+                </label>
+                <select
+                  value={newDirectiveTag}
+                  onChange={(e) => setNewDirectiveTag(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold text-[#0F172A]"
+                >
+                  {DIRECTIVE_TAG_PRESETS.map((tag) => (
+                    <option key={tag} value={tag}>
+                      {tag}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={isSavingDirective}
+                  className="w-full h-9 px-3 rounded-lg bg-[#1E3A8A] hover:bg-blue-900 disabled:opacity-50 text-white font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isSavingDirective ? "Posting..." : "Publish"}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Existing Directives List */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-[#E2E8F0] flex items-center justify-between">
+              <h3 className="font-extrabold text-base text-[#0F172A]">
+                Published Directives ({directivesList.length})
+              </h3>
+            </div>
+
+            {isLoadingDirectives ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                Loading directives...
+              </div>
+            ) : directivesList.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No directives published yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#E2E8F0]">
+                {directivesList.map((item) => {
+                  const isEditing = editingDirectiveId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        item.is_active ? "bg-white" : "bg-slate-50/70 opacity-75"
+                      }`}
+                    >
+                      {isEditing ? (
+                        <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
+                          <input
+                            type="text"
+                            value={editingDirectiveMsg}
+                            onChange={(e) => setEditingDirectiveMsg(e.target.value)}
+                            className="flex-1 h-8 px-2.5 rounded border border-blue-400 font-medium text-[#0F172A]"
+                          />
+                          <select
+                            value={editingDirectiveTag}
+                            onChange={(e) => setEditingDirectiveTag(e.target.value)}
+                            className="h-8 px-2 rounded border border-[#E2E8F0] font-semibold"
+                          >
+                            {DIRECTIVE_TAG_PRESETS.map((tag) => (
+                              <option key={tag} value={tag}>
+                                {tag}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleSaveDirectiveEdit(item.id)}
+                              className="px-2.5 h-8 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDirectiveId(null);
+                                setEditingDirectiveMsg("");
+                              }}
+                              className="px-2.5 h-8 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                                  item.is_active
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : "bg-slate-100 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {item.is_active ? "Active" : "Paused"}
+                              </span>
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-900 border border-amber-200">
+                                {item.tag}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold text-[#0F172A]">
+                              {item.message}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleDirectiveActive(item)}
+                              className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors ${
+                                item.is_active
+                                  ? "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200"
+                                  : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                              }`}
+                            >
+                              {item.is_active ? "Pause" : "Activate"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDirectiveId(item.id);
+                                setEditingDirectiveMsg(item.message);
+                                setEditingDirectiveTag(item.tag || "Update");
+                              }}
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+                              title="Edit directive"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteDirective(item)}
+                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200"
+                              title="Delete directive"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       )}
