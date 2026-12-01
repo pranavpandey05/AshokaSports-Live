@@ -1,10 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RotateCcw, Flame, Shield, Zap, ArrowLeftRight, Minus, Plus, Clock, Play, Pause, Timer } from "lucide-react";
+import { RotateCcw, Flame, Shield, ArrowLeftRight, Minus, Plus, Clock, Play, Pause, Timer } from "lucide-react";
 import {
   KabaddiMatchState,
-  applyKabaddiAction,
   applyKabaddiBonusAndTackle,
   applyKabaddiBothOut,
   applyKabaddiCustomScore,
@@ -119,16 +118,6 @@ export function KabaddiScorerPanel({
     if (isLocked) return;
     const next = applyKabaddiEmptyRaid(state, raidingTeam, state.activeRaiderName);
     onChangeState(next, `Half ${next.currentHalf} • ${raidingCode} Empty Raid`);
-  };
-
-  const handleManualAllOut = (team: "A" | "B") => {
-    if (isLocked) return;
-    const next = applyKabaddiAction(state, team, "ALL_OUT");
-    const code = team === "A" ? teamACode : teamBCode;
-    onChangeState(
-      next,
-      `Half ${next.currentHalf} • ${code} ALL-OUT (+2) (${next.teamAPoints} - ${next.teamBPoints})`
-    );
   };
 
   const handleHalfChange = (half: 1 | 2) => {
@@ -305,15 +294,6 @@ export function KabaddiScorerPanel({
                         <span>Set Raiding</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      disabled={isLocked}
-                      onClick={() => handleManualAllOut(t.side)}
-                      className="px-2 py-1 rounded bg-red-50 hover:bg-red-100 border border-red-200 text-[10px] font-bold text-red-700 inline-flex items-center gap-1"
-                    >
-                      <Zap className="w-3 h-3" />
-                      <span>All-Out (+2)</span>
-                    </button>
                   </div>
                 </div>
               </div>
