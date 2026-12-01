@@ -85,11 +85,13 @@ export function CricketScorerPanel({
   const activeBowler =
     activeInnings.bowlers.find((bw) => bw.id === activeInnings.currentBowlerId) || null;
 
-  const oversCompleted = formatOvers(activeInnings.legalBalls);
-  const crr = computeCRR(activeInnings.runs, activeInnings.legalBalls);
-
   const maxBalls = state.totalOvers * 6;
-  const ballsRemaining = Math.max(0, maxBalls - activeInnings.legalBalls);
+  const clampedLegalBalls = Math.min(activeInnings.legalBalls, maxBalls);
+  const oversCompleted = formatOvers(clampedLegalBalls);
+  const crr = computeCRR(activeInnings.runs, clampedLegalBalls);
+  const isInningsOver = activeInnings.legalBalls >= maxBalls || activeInnings.wickets >= 10;
+
+  const ballsRemaining = Math.max(0, maxBalls - clampedLegalBalls);
   const runsNeeded =
     state.currentInnings === 2 && state.targetRuns !== null
       ? Math.max(0, state.targetRuns - activeInnings.runs)
@@ -100,7 +102,7 @@ export function CricketScorerPanel({
       : null;
 
   const handleBall = (kind: CricketBallKind) => {
-    if (isLocked) return;
+    if (isLocked || isInningsOver) return;
     if (kind === "W") {
       // Open detailed dismissal dialog so bowler wickets, fielder, and next batter are cleanly recorded
       setDismissedBatterId(activeInnings.strikerId || "");
@@ -459,7 +461,7 @@ export function CricketScorerPanel({
               <div className="p-3 rounded-lg bg-blue-50/40 border border-blue-200 space-y-1.5">
                 <label className="block font-extrabold text-[#1E3A8A]">Striker *</label>
                 <select
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   value={activeInnings.strikerId || ""}
                   onChange={(e) =>
                     onChangeState(
@@ -491,7 +493,7 @@ export function CricketScorerPanel({
               <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
                 <label className="block font-extrabold text-[#475569]">Non-Striker</label>
                 <select
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   value={activeInnings.nonStrikerId || ""}
                   onChange={(e) =>
                     onChangeState(
@@ -525,7 +527,7 @@ export function CricketScorerPanel({
                   Current Bowler ({bowlingCode})
                 </label>
                 <select
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   value={activeInnings.currentBowlerId || ""}
                   onChange={(e) =>
                     onChangeState(
@@ -622,7 +624,7 @@ export function CricketScorerPanel({
                   <button
                     key={runBtn}
                     type="button"
-                    disabled={isLocked}
+                    disabled={isLocked || isInningsOver}
                     onClick={() => handleBall(runBtn)}
                     className={`h-14 rounded-xl border-2 font-extrabold text-lg shadow-xs active:scale-95 transition-all disabled:opacity-50 ${
                       runBtn === "4"
@@ -668,7 +670,7 @@ export function CricketScorerPanel({
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   onClick={() => handleBall("WD")}
                   className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 hover:bg-amber-100 text-amber-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -677,7 +679,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   onClick={() => handleBall("NB")}
                   className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 hover:bg-amber-100 text-amber-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -686,7 +688,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   onClick={() => handleBall("B")}
                   className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-[#0F172A] font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -695,7 +697,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   onClick={() => handleBall("LB")}
                   className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-[#0F172A] font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -704,7 +706,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   onClick={() => handleBall("P")}
                   className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-[#0F172A] font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -713,7 +715,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || isInningsOver}
                   onClick={() => handleBall("W")}
                   className="h-14 rounded-xl bg-red-50 border-2 border-red-400 hover:bg-red-100 text-red-800 font-extrabold text-base shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >

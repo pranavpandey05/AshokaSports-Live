@@ -346,14 +346,20 @@ export function createInitialCricketState(
   };
 }
 
-function hydrateInnings(rawInn: any, defaultTeam: "A" | "B"): CricketInningsState {
+function hydrateInnings(
+  rawInn: any,
+  defaultTeam: "A" | "B",
+  maxBalls?: number
+): CricketInningsState {
   const base = emptyInnings(defaultTeam);
   if (!rawInn || typeof rawInn !== "object") return base;
+  const rawLegal = Math.max(0, Number(rawInn.legalBalls) || 0);
+  const clampedLegal = maxBalls !== undefined ? Math.min(rawLegal, maxBalls) : rawLegal;
   return {
     battingTeam: rawInn.battingTeam === "B" ? "B" : rawInn.battingTeam === "A" ? "A" : defaultTeam,
     runs: Number(rawInn.runs) || 0,
-    wickets: Number(rawInn.wickets) || 0,
-    legalBalls: Number(rawInn.legalBalls) || 0,
+    wickets: Math.min(10, Math.max(0, Number(rawInn.wickets) || 0)),
+    legalBalls: clampedLegal,
     extras: {
       wides: Number(rawInn.extras?.wides) || 0,
       noBalls: Number(rawInn.extras?.noBalls) || 0,
@@ -394,6 +400,7 @@ export function parseCricketState(
       : 10;
 
   if (obj && obj.sport === "cricket" && obj.innings1 && obj.innings2) {
+    const maxBalls = resolvedOvers * 6;
     return {
       sport: "cricket",
       totalOvers: resolvedOvers,
@@ -401,8 +408,8 @@ export function parseCricketState(
       targetRuns: typeof obj.targetRuns === "number" ? obj.targetRuns : null,
       teamARoster: Array.isArray(obj.teamARoster) ? obj.teamARoster : [],
       teamBRoster: Array.isArray(obj.teamBRoster) ? obj.teamBRoster : [],
-      innings1: hydrateInnings(obj.innings1, "A"),
-      innings2: hydrateInnings(obj.innings2, "B"),
+      innings1: hydrateInnings(obj.innings1, "A", maxBalls),
+      innings2: hydrateInnings(obj.innings2, "B", maxBalls),
       history: Array.isArray(obj.history) ? obj.history : [],
     };
   }
@@ -782,6 +789,12 @@ export function applyCricketBall(
 ): CricketMatchState {
   const activeKey = state.currentInnings === 1 ? "innings1" : "innings2";
   const current = cloneInnings(state[activeKey]);
+  const maxBalls = Math.max(6, state.totalOvers * 6);
+
+  // Enforce match overs cap & 10-wicket innings limit
+  if (current.wickets >= 10 || current.legalBalls >= maxBalls) {
+    return state;
+  }
 
   const overNoBefore = Math.floor(current.legalBalls / 6);
   const isLegal = kind !== "WD" && kind !== "NB" && kind !== "P";
@@ -1104,8 +1117,9 @@ export function getCricketDisplayScores(state: CricketMatchState): {
   const innA = state.innings1.battingTeam === "A" ? state.innings1 : state.innings2;
   const innB = state.innings1.battingTeam === "B" ? state.innings1 : state.innings2;
   const activeInnings = getCricketActiveInnings(state);
-  const oversDisplay = formatOvers(activeInnings.legalBalls);
-  const crr = computeCRR(activeInnings.runs, activeInnings.legalBalls);
+  const clampedLegalBalls = Math.min(activeInnings.legalBalls, Math.max(6, state.totalOvers * 6));
+  const oversDisplay = formatOvers(clampedLegalBalls);
+  const crr = computeCRR(activeInnings.runs, clampedLegalBalls);
 
   const teamAScore =
     innA.runs === 0 &&

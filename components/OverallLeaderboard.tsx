@@ -70,7 +70,29 @@ export function OverallLeaderboard() {
           .order("bronze_count", { ascending: false });
 
         if (!error && data && data.length > 0) {
-          setStandings(data as DepartmentStanding[]);
+          // Enforce strict 10 / 8 / 5 medal points calculation without extra/duplicate points
+          const normalized: DepartmentStanding[] = (data as DepartmentStanding[])
+            .map((d) => {
+              const gold = Number(d.gold_count) || 0;
+              const silver = Number(d.silver_count) || 0;
+              const bronze = Number(d.bronze_count) || 0;
+              return {
+                ...d,
+                gold_count: gold,
+                silver_count: silver,
+                bronze_count: bronze,
+                total_overall_pts: gold * 10 + silver * 8 + bronze * 5,
+              };
+            })
+            .sort((a, b) => {
+              if (b.total_overall_pts !== a.total_overall_pts) {
+                return b.total_overall_pts - a.total_overall_pts;
+              }
+              if (b.gold_count !== a.gold_count) return b.gold_count - a.gold_count;
+              if (b.silver_count !== a.silver_count) return b.silver_count - a.silver_count;
+              return b.bronze_count - a.bronze_count;
+            });
+          setStandings(normalized);
         } else {
           setStandings(FALLBACK_STANDINGS);
         }
