@@ -1850,7 +1850,10 @@ export function getMatchSummaryDetail(
     if (status === "scheduled" && kState.teamAPoints === 0 && kState.teamBPoints === 0) {
       return "Half 1 Ready";
     }
-    return `Half ${kState.currentHalf} • All-Outs: ${kState.teamAAllOuts}-${kState.teamBAllOuts}`;
+    const lastEv = kState.events[0]?.label;
+    return `Half ${kState.currentHalf} • Mat ${kState.teamAOnMat}-${kState.teamBOnMat}${
+      lastEv ? ` • ${lastEv}` : ""
+    }`;
   }
   return undefined;
 }

@@ -505,12 +505,42 @@ export default function ScorerPage() {
     }
   };
 
+  // Broadcast live match patch across tabs (BroadcastChannel + localStorage) for instant UI sync
+  const broadcastLocalMatchPatch = (matchId: string, payload: Record<string, any>) => {
+    if (typeof window === "undefined") return;
+    const patch = {
+      id: matchId,
+      team_a_score: payload.team_a_score,
+      team_b_score: payload.team_b_score,
+      match_state: payload.match_state,
+      status: payload.status,
+      updated_at: payload.updated_at || new Date().toISOString(),
+    };
+    try {
+      const existing = JSON.parse(
+        localStorage.getItem("ashoka_live_match_patches_v1") || "{}"
+      );
+      existing[matchId] = patch;
+      localStorage.setItem("ashoka_live_match_patches_v1", JSON.stringify(existing));
+      window.dispatchEvent(new CustomEvent("ashoka-match-updated", { detail: patch }));
+    } catch {}
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        const bc = new BroadcastChannel("ashoka-matches-live");
+        bc.postMessage(patch);
+        bc.close();
+      }
+    } catch {}
+  };
+
   // Generic/Sport-specific persistence helper
   const persistMatchUpdate = async (
     matchId: string,
     payload: Record<string, any>,
     toastText: string
   ) => {
+    broadcastLocalMatchPatch(matchId, payload);
+
     if (!navigator.onLine) {
       pushToQueue({
         id: `q-${Date.now()}`,

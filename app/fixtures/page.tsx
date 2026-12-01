@@ -318,6 +318,37 @@ export default function FixturesPage() {
     loadSportsOptions();
     loadFixtures();
 
+    const applyFixturePatch = (patch: any) => {
+      if (!patch?.id) return;
+      setFixtures((prev) =>
+        prev.map((item) => {
+          if (item.id !== patch.id) return item;
+          const nextStatus = patch.status ?? item.status;
+          const nextState =
+            patch.match_state !== undefined ? patch.match_state : item.match_state;
+          const nextAScore =
+            patch.team_a_score !== undefined ? patch.team_a_score : item.team_a_score;
+          const nextBScore =
+            patch.team_b_score !== undefined ? patch.team_b_score : item.team_b_score;
+          return {
+            ...item,
+            status: nextStatus,
+            team_a_score: nextAScore,
+            team_b_score: nextBScore,
+            match_state: nextState,
+            current_detail: getMatchSummaryDetail(
+              item.sport_name,
+              nextState,
+              nextAScore,
+              nextBScore,
+              item.total_overs,
+              nextStatus
+            ),
+          };
+        })
+      );
+    };
+
     // Supabase Realtime subscription for live fixture and score updates
     let channel: any = null;
     try {
@@ -331,7 +362,12 @@ export default function FixturesPage() {
           .on(
             "postgres_changes",
             { event: "*", schema: "public", table: "matches" },
-            () => loadFixtures()
+            (payload: any) => {
+              if (payload?.new?.id) {
+                applyFixturePatch(payload.new);
+              }
+              loadFixtures();
+            }
           )
           .on(
             "postgres_changes",
@@ -342,7 +378,52 @@ export default function FixturesPage() {
       }
     } catch {}
 
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel("ashoka-matches-live");
+        bc.onmessage = (ev) => applyFixturePatch(ev.data);
+      }
+    } catch {}
+
+    const handleCustomPatch = (ev: Event) => {
+      const custom = ev as CustomEvent;
+      if (custom.detail) applyFixturePatch(custom.detail);
+    };
+    const handleStoragePatch = (ev: StorageEvent) => {
+      if (ev.key === "ashoka_live_match_patches_v1" && ev.newValue) {
+        try {
+          const map = JSON.parse(ev.newValue);
+          Object.values(map).forEach((p: any) => applyFixturePatch(p));
+        } catch {}
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("ashoka-match-updated", handleCustomPatch);
+      window.addEventListener("storage", handleStoragePatch);
+    }
+
+    const pollInterval = setInterval(() => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        (typeof navigator === "undefined" || navigator.onLine)
+      ) {
+        loadFixtures();
+      }
+    }, 5000);
+
     return () => {
+      clearInterval(pollInterval);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("ashoka-match-updated", handleCustomPatch);
+        window.removeEventListener("storage", handleStoragePatch);
+      }
+      if (bc) {
+        try {
+          bc.close();
+        } catch {}
+      }
       if (channel) {
         try {
           supabase.removeChannel(channel);

@@ -175,6 +175,36 @@ export function LiveMatchCarousel() {
   useEffect(() => {
     fetchMatches();
 
+    const applyPatch = (patch: any) => {
+      if (!patch?.id) return;
+      setMatches((prev) =>
+        prev.map((m) => {
+          if (m.id !== patch.id) return m;
+          const nextStatus = patch.status ?? m.status;
+          const nextState = patch.match_state !== undefined ? patch.match_state : m.match_state;
+          const nextAScore =
+            patch.team_a_score !== undefined ? patch.team_a_score : m.team_a_score;
+          const nextBScore =
+            patch.team_b_score !== undefined ? patch.team_b_score : m.team_b_score;
+          return {
+            ...m,
+            status: nextStatus,
+            team_a_score: nextAScore ?? (nextStatus === "live" ? "0" : "-"),
+            team_b_score: nextBScore ?? (nextStatus === "live" ? "0" : "-"),
+            match_state: nextState,
+            current_detail: getMatchSummaryDetail(
+              m.sport_name,
+              nextState,
+              nextAScore,
+              nextBScore,
+              m.total_overs,
+              nextStatus
+            ),
+          };
+        })
+      );
+    };
+
     // Subscribe to Supabase Realtime changes on matches table
     let channel: any = null;
     try {
@@ -188,7 +218,10 @@ export function LiveMatchCarousel() {
           .on(
             "postgres_changes",
             { event: "*", schema: "public", table: "matches" },
-            () => {
+            (payload: any) => {
+              if (payload?.new?.id) {
+                applyPatch(payload.new);
+              }
               fetchMatches();
             }
           )
@@ -198,7 +231,54 @@ export function LiveMatchCarousel() {
       // Ignore websocket errors if offline
     }
 
+    // Same-browser cross-tab BroadcastChannel + custom event listener
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel("ashoka-matches-live");
+        bc.onmessage = (ev) => applyPatch(ev.data);
+      }
+    } catch {}
+
+    const handleCustomPatch = (ev: Event) => {
+      const custom = ev as CustomEvent;
+      if (custom.detail) applyPatch(custom.detail);
+    };
+    const handleStoragePatch = (ev: StorageEvent) => {
+      if (ev.key === "ashoka_live_match_patches_v1" && ev.newValue) {
+        try {
+          const map = JSON.parse(ev.newValue);
+          Object.values(map).forEach((p: any) => applyPatch(p));
+        } catch {}
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("ashoka-match-updated", handleCustomPatch);
+      window.addEventListener("storage", handleStoragePatch);
+    }
+
+    // 5s visible-tab fallback polling so spectators stay synced even if WebSockets drop
+    const pollInterval = setInterval(() => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        (typeof navigator === "undefined" || navigator.onLine)
+      ) {
+        fetchMatches();
+      }
+    }, 5000);
+
     return () => {
+      clearInterval(pollInterval);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("ashoka-match-updated", handleCustomPatch);
+        window.removeEventListener("storage", handleStoragePatch);
+      }
+      if (bc) {
+        try {
+          bc.close();
+        } catch {}
+      }
       if (channel) {
         try {
           supabase.removeChannel(channel);
