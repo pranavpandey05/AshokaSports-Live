@@ -2200,6 +2200,88 @@ export function applyKabaddiBothOut(
   };
 }
 
+export function applyKabaddiCustomScore(
+  state: KabaddiMatchState,
+  options: {
+    team: "A" | "B";
+    points: number;
+    includeBonus?: boolean;
+    defendersOut?: number;
+    raiderName?: string | null;
+  }
+): KabaddiMatchState {
+  const { team, points, includeBonus = false, defendersOut = 0, raiderName } = options;
+  const opponent: "A" | "B" = team === "A" ? "B" : "A";
+  const teamOnMat = team === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const oppOnMat = opponent === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  const basePts = Math.max(0, Math.round(Number(points) || 0));
+  const bonusPts = includeBonus && oppOnMat >= 6 ? 1 : 0;
+  const raidPts = basePts + bonusPts;
+  if (raidPts <= 0) return state;
+
+  const outs = Math.max(0, Math.min(oppOnMat, Math.round(Number(defendersOut) || 0)));
+  let nextOppOnMat = oppOnMat - outs;
+  const nextTeamOnMat = Math.min(7, teamOnMat + outs);
+  let allOutTriggered = false;
+  let totalAwarded = raidPts;
+
+  if (outs > 0 && nextOppOnMat <= 0) {
+    allOutTriggered = true;
+    totalAwarded += 2;
+    nextOppOnMat = 7;
+  }
+
+  const isSuperRaid = raidPts >= 3;
+  const parts: string[] = [];
+  if (bonusPts > 0 && basePts > 0) {
+    parts.push(`Bonus + ${basePts} (+${raidPts})`);
+  } else if (bonusPts > 0) {
+    parts.push("Bonus (+1)");
+  } else {
+    parts.push(`Custom (+${raidPts})`);
+  }
+
+  const label = `${isSuperRaid ? "SUPER RAID • " : ""}${parts.join(" ")}${
+    allOutTriggered ? " + ALL-OUT (+2)" : ""
+  }`;
+
+  const event: KabaddiEvent = {
+    id: `kb-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team,
+    half: state.currentHalf,
+    label,
+    points: totalAwarded,
+    kind: isSuperRaid ? "SUPER_RAID" : bonusPts > 0 ? "BONUS" : "RAID",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    isSuperRaid,
+    bonusIncluded: bonusPts > 0,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: opponent,
+    activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
+    teamAPoints: team === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
+    teamBPoints: team === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
+    teamAOnMat: team === "A" ? nextTeamOnMat : nextOppOnMat,
+    teamBOnMat: team === "B" ? nextTeamOnMat : nextOppOnMat,
+    teamAAllOuts: team === "A" && allOutTriggered ? state.teamAAllOuts + 1 : state.teamAAllOuts,
+    teamBAllOuts: team === "B" && allOutTriggered ? state.teamBAllOuts + 1 : state.teamBAllOuts,
+    teamABonusPts: team === "A" ? state.teamABonusPts + bonusPts : state.teamABonusPts,
+    teamBBonusPts: team === "B" ? state.teamBBonusPts + bonusPts : state.teamBBonusPts,
+    teamARaidPts: team === "A" ? state.teamARaidPts + raidPts : state.teamARaidPts,
+    teamBRaidPts: team === "B" ? state.teamBRaidPts + raidPts : state.teamBRaidPts,
+    teamASuperRaids: team === "A" && isSuperRaid ? state.teamASuperRaids + 1 : state.teamASuperRaids,
+    teamBSuperRaids: team === "B" && isSuperRaid ? state.teamBSuperRaids + 1 : state.teamBSuperRaids,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
 export function applyKabaddiAction(
   state: KabaddiMatchState,
   team: "A" | "B",
