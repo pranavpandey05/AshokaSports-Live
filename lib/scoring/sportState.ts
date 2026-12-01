@@ -1895,14 +1895,48 @@ export function parseFootballState(
   teamAScore?: string | number | null,
   teamBScore?: string | number | null
 ): FootballMatchState {
-  const obj = rawState && typeof rawState === "object" ? (rawState as any) : null;
-  if (obj && obj.sport === "football") {
+  let parsed: unknown = rawState;
+  if (typeof rawState === "string") {
+    try {
+      parsed = JSON.parse(rawState);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const obj = parsed && typeof parsed === "object" ? (parsed as any) : null;
+  const rawGoalsList = obj
+    ? Array.isArray(obj.goals)
+      ? obj.goals
+      : Array.isArray(obj.goalScorers)
+      ? obj.goalScorers
+      : null
+    : null;
+
+  if (obj && (obj.sport === "football" || rawGoalsList !== null)) {
+    const normalizedGoals: FootballGoalEvent[] = (rawGoalsList || []).map(
+      (g: any, idx: number) => ({
+        id: String(g?.id || `fb-goal-${idx}`),
+        team: g?.team === "B" ? "B" : "A",
+        playerName: String(g?.playerName || g?.name || g?.scorer || "Goal Scorer"),
+        half: g?.half === 2 ? 2 : 1,
+        minute:
+          g?.minute !== undefined && g?.minute !== null && Number.isFinite(Number(g.minute))
+            ? Number(g.minute)
+            : null,
+        timestamp: String(g?.timestamp || ""),
+      })
+    );
+
+    const aFallback = parseInt(String(teamAScore ?? "0").split("(")[0].trim(), 10) || 0;
+    const bFallback = parseInt(String(teamBScore ?? "0").split("(")[0].trim(), 10) || 0;
+
     return {
       sport: "football",
       currentHalf: obj.currentHalf === 2 ? 2 : 1,
-      teamAGoals: Math.max(0, Number(obj.teamAGoals) || 0),
-      teamBGoals: Math.max(0, Number(obj.teamBGoals) || 0),
-      goals: Array.isArray(obj.goals) ? obj.goals : [],
+      teamAGoals: Math.max(0, Number(obj.teamAGoals ?? aFallback) || 0),
+      teamBGoals: Math.max(0, Number(obj.teamBGoals ?? bFallback) || 0),
+      goals: normalizedGoals,
       penaltyActive: Boolean(obj.penaltyActive),
       teamAPenalties: Math.max(0, Number(obj.teamAPenalties) || 0),
       teamBPenalties: Math.max(0, Number(obj.teamBPenalties) || 0),

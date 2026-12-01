@@ -85,14 +85,14 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    async function fetchMatch() {
+    async function fetchMatch(silent = false) {
       try {
         const hasSupabaseUrl =
           process.env.NEXT_PUBLIC_SUPABASE_URL &&
           process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
         if (hasSupabaseUrl) {
-          setIsLoading(true);
+          if (!silent) setIsLoading(true);
           let { data, error } = await (supabase as any)
             .from("matches")
             .select(`
@@ -107,6 +107,7 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               result_note,
               total_overs,
               match_state,
+              updated_at,
               sport:sports(name, category_group, reporting_mins_before, rules_summary),
               team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color, coordinator_name),
               team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color, coordinator_name),
@@ -211,6 +212,30 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               notes: s.notes,
             }));
 
+            let resolvedMatchState = match.match_state || null;
+            let resolvedScoreA = match.team_a_score;
+            let resolvedScoreB = match.team_b_score;
+            let resolvedStatus = match.status;
+
+            if (typeof window !== "undefined") {
+              try {
+                const patches = JSON.parse(
+                  localStorage.getItem("ashoka_live_match_patches_v1") || "{}"
+                );
+                const localPatch = patches[match.id];
+                if (localPatch) {
+                  const localTime = Date.parse(localPatch.updated_at || "") || 0;
+                  const remoteTime = Date.parse(match.updated_at || "") || 0;
+                  if (localTime >= remoteTime || (!resolvedMatchState && localPatch.match_state)) {
+                    resolvedMatchState = localPatch.match_state ?? resolvedMatchState;
+                    resolvedScoreA = localPatch.team_a_score ?? resolvedScoreA;
+                    resolvedScoreB = localPatch.team_b_score ?? resolvedScoreB;
+                    resolvedStatus = localPatch.status ?? resolvedStatus;
+                  }
+                }
+              } catch {}
+            }
+
             setMatchData({
               id: match.id,
               sport_name: match.sport?.name || "Sport",
@@ -219,7 +244,7 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               stage_label: match.stage_label,
               venue: match.venue,
               scheduled_at: match.scheduled_at,
-              status: match.status,
+              status: resolvedStatus,
               reporting_mins_before: match.sport?.reporting_mins_before || 15,
               rules_summary:
                 match.sport?.rules_summary ||
@@ -228,18 +253,18 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               team_a_name: match.team_a?.name || "Department A",
               team_a_color: match.team_a?.badge_color || "#1E3A8A",
               team_a_coordinator: match.team_a?.coordinator_name || "Faculty Coordinator",
-              team_a_score: match.team_a_score,
+              team_a_score: resolvedScoreA,
               team_b_code: match.team_b?.short_code || "Team B",
               team_b_name: match.team_b?.name || "Department B",
               team_b_color: match.team_b?.badge_color || "#DC2626",
               team_b_coordinator: match.team_b?.coordinator_name || "Faculty Coordinator",
-              team_b_score: match.team_b_score,
+              team_b_score: resolvedScoreB,
               winner_code: match.winner?.short_code || null,
               mvp_player_id: match.mvp_player?.id || null,
               mvp_player_name: match.mvp_player?.full_name || null,
               result_note: match.result_note || null,
-              total_overs: match.total_overs ?? match.match_state?.totalOvers ?? null,
-              match_state: match.match_state || null,
+              total_overs: match.total_overs ?? resolvedMatchState?.totalOvers ?? null,
+              match_state: resolvedMatchState,
               team_a_lineup: teamALineup,
               team_b_lineup: teamBLineup,
               player_stats: mappedStats,
@@ -255,33 +280,62 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
 
     fetchMatch();
 
-    // Supabase Realtime subscriptions on matches, lineups, stats for this matchId
+    const applyPatch = (patch: any) => {
+      if (!patch || patch.id !== matchId) return;
+      setMatchData((prev) =>
+        prev
+          ? {
+              ...prev,
+              team_a_score: patch.team_a_score ?? prev.team_a_score,
+              team_b_score: patch.team_b_score ?? prev.team_b_score,
+              match_state: patch.match_state !== undefined ? patch.match_state : prev.match_state,
+              status: patch.status ?? prev.status,
+            }
+          : prev
+      );
+    };
+
+    const onLocalMatchEvent = (e: Event) => applyPatch((e as CustomEvent).detail);
+    window.addEventListener("ashoka-match-updated", onLocalMatchEvent);
+
+    let bc: BroadcastChannel | null = null;
     try {
-      const channel = supabase
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel("ashoka-matches-live");
+        bc.onmessage = (e) => applyPatch(e.data);
+      }
+    } catch {}
+
+    // Supabase Realtime subscriptions on matches, lineups, stats for this matchId
+    let channel: any = null;
+    try {
+      channel = supabase
         .channel(`match-center-${matchId}`)
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "matches", filter: `id=eq.${matchId}` },
-          () => fetchMatch()
+          () => fetchMatch(true)
         )
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "match_lineups", filter: `match_id=eq.${matchId}` },
-          () => fetchMatch()
+          () => fetchMatch(true)
         )
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "match_player_stats", filter: `match_id=eq.${matchId}` },
-          () => fetchMatch()
+          () => fetchMatch(true)
         )
         .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
     } catch {
       // Ignore websocket errors offline
     }
+
+    return () => {
+      window.removeEventListener("ashoka-match-updated", onLocalMatchEvent);
+      if (bc) bc.close();
+      if (channel) supabase.removeChannel(channel);
+    };
   }, [matchId]);
 
   if (isLoading) {

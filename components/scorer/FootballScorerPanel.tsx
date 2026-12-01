@@ -1,13 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { RotateCcw, Edit, CheckCircle2, XCircle, Trophy, Target } from "lucide-react";
+import { RotateCcw, CheckCircle2, XCircle, Trophy, Target, UserCheck } from "lucide-react";
 import {
   FootballMatchState,
   applyFootballGoal,
   applyFootballPenaltyKick,
   setFootballHalf,
-  setFootballScoreManual,
   toggleFootballPenaltyShootout,
   undoFootballAction,
 } from "@/lib/scoring/sportState";
@@ -54,10 +53,6 @@ export function FootballScorerPanel({
   const [minuteA, setMinuteA] = useState("");
   const [minuteB, setMinuteB] = useState("");
 
-  // Edit Score toggle per team (replaces inline Edit Score input + Yellow Card button)
-  const [editingTeam, setEditingTeam] = useState<"A" | "B" | null>(null);
-  const [editScoreValue, setEditScoreValue] = useState<string>("0");
-
   // Penalty Shootout kicker selector
   const [penKickerA, setPenKickerA] = useState("");
   const [penKickerB, setPenKickerB] = useState("");
@@ -76,26 +71,13 @@ export function FootballScorerPanel({
 
     const next = applyFootballGoal(state, team, playerName, parsedMin);
     if (team === "A") {
-      setScorerNameA("");
       setMinuteA("");
     } else {
-      setScorerNameB("");
       setMinuteB("");
     }
     onChangeState(
       next,
       `GOAL! ${code} (${playerName}${parsedMin ? ` ${parsedMin}'` : ""}) • ${teamACode} ${next.teamAGoals} - ${next.teamBGoals} ${teamBCode}`
-    );
-  };
-
-  const handleSaveManualScore = (team: "A" | "B") => {
-    if (isLocked) return;
-    const nextGoals = Math.max(0, parseInt(editScoreValue, 10) || 0);
-    const next = setFootballScoreManual(state, team, nextGoals);
-    setEditingTeam(null);
-    onChangeState(
-      next,
-      `Score adjusted: ${teamACode} ${next.teamAGoals} - ${next.teamBGoals} ${teamBCode}`
     );
   };
 
@@ -121,11 +103,11 @@ export function FootballScorerPanel({
     setMinuteVal: (val: string) => void
   ) => {
     const teamGoalsList = state.goals.filter((g) => g.team === team);
-    const isEditingThis = editingTeam === team;
+    const latestGoal = teamGoalsList[0] || null;
 
     return (
       <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-4">
-        {/* Team Header & Score Box (No inline Edit Score input) */}
+        {/* Team Header & Score Box */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <span
@@ -142,34 +124,6 @@ export function FootballScorerPanel({
             {goals}
           </div>
         </div>
-
-        {/* Inline Edit Score Modal/Row (only visible when Edit Score button is clicked) */}
-        {isEditingThis && (
-          <div className="p-3 rounded-xl bg-white border border-blue-300 flex items-center gap-2 text-xs">
-            <label className="font-bold text-[#0F172A] shrink-0">Set {code} Goals:</label>
-            <input
-              type="number"
-              min={0}
-              value={editScoreValue}
-              onChange={(e) => setEditScoreValue(e.target.value)}
-              className="w-20 h-8 px-2 rounded border border-[#CBD5E1] font-mono font-bold text-[#0F172A]"
-            />
-            <button
-              type="button"
-              onClick={() => handleSaveManualScore(team)}
-              className="px-3 h-8 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditingTeam(null)}
-              className="px-2.5 h-8 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
 
         {/* Goal Scorer Selection & Minute */}
         <div className="space-y-2">
@@ -212,30 +166,41 @@ export function FootballScorerPanel({
               className="h-9 px-2.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-mono text-[#0F172A]"
             />
           </div>
+
+          {/* Active Selection Indicator (visible before & after recording goal) */}
+          {(selectedScorer.trim() || latestGoal) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <UserCheck className="w-3.5 h-3.5 text-[#1E3A8A] shrink-0" />
+                <span className="text-slate-600 font-semibold">
+                  {selectedScorer.trim() ? "Selected Scorer:" : "Last Goal Scorer:"}
+                </span>
+                <span className="font-extrabold text-[#0F172A] truncate">
+                  {selectedScorer.trim() || latestGoal?.playerName}
+                </span>
+              </div>
+              {selectedScorer.trim() && !isLocked && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedScorer("")}
+                  className="text-[11px] font-bold text-[#1E3A8A] hover:underline shrink-0"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Action Buttons: +1 Goal & Edit Score (Replaces Yellow Card) */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* Action Button: +1 Goal */}
+        <div>
           <button
             type="button"
             disabled={isLocked}
             onClick={() => handleGoal(team)}
-            className="h-12 rounded-xl bg-emerald-50 border-2 border-emerald-400 hover:bg-emerald-100 text-emerald-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
+            className="w-full h-12 rounded-xl bg-emerald-50 border-2 border-emerald-400 hover:bg-emerald-100 text-emerald-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
           >
-            +1 Goal
-          </button>
-
-          <button
-            type="button"
-            disabled={isLocked}
-            onClick={() => {
-              setEditingTeam(isEditingThis ? null : team);
-              setEditScoreValue(String(goals));
-            }}
-            className="h-12 rounded-xl bg-white border-2 border-slate-300 hover:border-[#1E3A8A] text-[#0F172A] font-extrabold text-sm shadow-xs inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
-          >
-            <Edit className="w-4 h-4 text-[#1E3A8A]" />
-            <span>Edit Score</span>
+            +1 Goal{selectedScorer.trim() ? ` (${selectedScorer.trim()})` : ""}
           </button>
         </div>
 

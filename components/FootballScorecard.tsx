@@ -137,10 +137,16 @@ export function FootballScorecard({
           <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569] flex items-center gap-1.5">
               <Target className="w-3.5 h-3.5 text-[#1E3A8A]" />
-              <span>{teamACode} Goal Scorers ({teamAGoals.length})</span>
+              <span>{teamACode} Goal Scorers ({teamAGoals.length || matchState.teamAGoals})</span>
             </div>
             {teamAGoals.length === 0 ? (
-              <div className="text-xs text-slate-400 italic">No goals scored yet</div>
+              matchState.teamAGoals > 0 ? (
+                <div className="text-xs font-semibold text-slate-600">
+                  {matchState.teamAGoals} goal{matchState.teamAGoals > 1 ? "s" : ""} recorded
+                </div>
+              ) : (
+                <div className="text-xs text-slate-400 italic">No goals scored yet</div>
+              )
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {teamAGoals.map((g) => (
@@ -162,10 +168,16 @@ export function FootballScorecard({
           <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#475569] flex items-center gap-1.5">
               <Target className="w-3.5 h-3.5 text-[#DC2626]" />
-              <span>{teamBCode} Goal Scorers ({teamBGoals.length})</span>
+              <span>{teamBCode} Goal Scorers ({teamBGoals.length || matchState.teamBGoals})</span>
             </div>
             {teamBGoals.length === 0 ? (
-              <div className="text-xs text-slate-400 italic">No goals scored yet</div>
+              matchState.teamBGoals > 0 ? (
+                <div className="text-xs font-semibold text-slate-600">
+                  {matchState.teamBGoals} goal{matchState.teamBGoals > 1 ? "s" : ""} recorded
+                </div>
+              ) : (
+                <div className="text-xs text-slate-400 italic">No goals scored yet</div>
+              )
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {teamBGoals.map((g) => (
