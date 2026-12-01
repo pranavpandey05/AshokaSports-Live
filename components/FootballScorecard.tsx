@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Trophy, Target, CheckCircle2, XCircle } from "lucide-react";
-import { FootballMatchState } from "@/lib/scoring/sportState";
+import { FootballMatchState, computeFootballShootoutStatus } from "@/lib/scoring/sportState";
 
 interface FootballScorecardProps {
   status: string;
@@ -30,6 +30,9 @@ export function FootballScorecard({
   const isLive = status === "live";
   const isCompleted = status === "completed";
   const hasPens = matchState.penaltyActive || matchState.penaltyKicks.length > 0;
+  const shootout = hasPens
+    ? computeFootballShootoutStatus(matchState, teamACode, teamBCode)
+    : null;
 
   const teamAGoals = matchState.goals.filter((g) => g.team === "A");
   const teamBGoals = matchState.goals.filter((g) => g.team === "B");
@@ -58,6 +61,11 @@ export function FootballScorecard({
           <span className="text-xs font-extrabold tracking-wide uppercase text-slate-200">
             Football • Half {matchState.currentHalf}
           </span>
+          {matchState.breakActive && (
+            <span className="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider">
+              {matchState.breakLabel || "Half-Time Break"}
+            </span>
+          )}
         </div>
 
         {hasPens && (
@@ -199,8 +207,15 @@ export function FootballScorecard({
         {/* Penalty Shootout Kick Summary */}
         {hasPens && (
           <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200 space-y-2">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
-              Penalty Shootout ({teamACode} {matchState.teamAPenalties} – {matchState.teamBPenalties} {teamBCode})
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+              <span>
+                Penalty Shootout ({teamACode} {matchState.teamAPenalties} – {matchState.teamBPenalties} {teamBCode})
+              </span>
+              {shootout?.winnerCode && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                  🏆 {shootout.winnerCode} won on penalties
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -219,7 +234,7 @@ export function FootballScorecard({
                       }`}
                     >
                       {k.scored ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                      {k.playerName ? k.playerName : `#${idx + 1}`}
+                      R{idx + 1} {k.playerName ? k.playerName : ""}
                     </span>
                   ))
                 )}
@@ -240,7 +255,7 @@ export function FootballScorecard({
                       }`}
                     >
                       {k.scored ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                      {k.playerName ? k.playerName : `#${idx + 1}`}
+                      R{idx + 1} {k.playerName ? k.playerName : ""}
                     </span>
                   ))
                 )}

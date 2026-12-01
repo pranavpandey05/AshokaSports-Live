@@ -38,6 +38,7 @@ import {
   parseCricketState,
   parseKabaddiState,
   parseFootballState,
+  computeFootballShootoutStatus,
   mergeCricketRosters,
   getCricketDisplayScores,
   getFootballDisplayScores,
@@ -1111,7 +1112,36 @@ export default function ScorerPage() {
           {(!activeMatch.is_locked || isSuperAdmin) && (
             <button
               onClick={() => {
-                setLockWinnerCode(activeMatch.team_a_code);
+                let defaultWinner = activeMatch.team_a_code;
+                let defaultNote = "";
+                if (normalizeSportKey(activeMatch.sport_name) === "football") {
+                  const fb = parseFootballState(
+                    activeMatch.match_state,
+                    activeMatch.team_a_score,
+                    activeMatch.team_b_score
+                  );
+                  if (fb.teamAGoals > fb.teamBGoals) {
+                    defaultWinner = activeMatch.team_a_code;
+                  } else if (fb.teamBGoals > fb.teamAGoals) {
+                    defaultWinner = activeMatch.team_b_code;
+                  } else if (fb.penaltyActive || fb.penaltyKicks.length > 0) {
+                    const shootout = computeFootballShootoutStatus(
+                      fb,
+                      activeMatch.team_a_code,
+                      activeMatch.team_b_code
+                    );
+                    if (shootout.winnerCode) {
+                      defaultWinner = shootout.winnerCode;
+                      defaultNote = `${shootout.winnerCode} won on penalties (${fb.teamAPenalties}–${fb.teamBPenalties})`;
+                    } else {
+                      defaultWinner = "DRAW";
+                    }
+                  } else {
+                    defaultWinner = "DRAW";
+                  }
+                }
+                setLockWinnerCode(defaultWinner);
+                if (defaultNote) setLockResultNote(defaultNote);
                 setShowLockModal(true);
               }}
               className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-[#DC2626]/90 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 self-start sm:self-center"

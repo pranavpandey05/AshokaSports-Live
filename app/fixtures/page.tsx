@@ -29,6 +29,7 @@ import {
   normalizeSportKey,
   parseCricketState,
   parseFootballState,
+  computeFootballShootoutStatus,
   formatOvers,
   getCricketActiveInnings,
   getCurrentOverEvents,
@@ -953,18 +954,30 @@ export default function FixturesPage() {
                     </div>
                   )}
 
-                  {/* Football: Goal Scorers & Penalty Shootout (Live & Completed) */}
+                  {/* Football: Break, Goal Scorers & Penalty Shootout (Live & Completed) */}
                   {normalizeSportKey(match.sport_name) === "football" && (() => {
                     const fb = parseFootballState(match.match_state, match.team_a_score, match.team_b_score);
                     const hasPenalties = fb.penaltyActive || fb.penaltyKicks.length > 0;
-                    if (fb.goals.length === 0 && !hasPenalties) return null;
+                    if (fb.goals.length === 0 && !hasPenalties && !fb.breakActive) return null;
+                    const shootout = hasPenalties
+                      ? computeFootballShootoutStatus(fb, match.team_a_code, match.team_b_code)
+                      : null;
                     const goalsA = fb.goals.filter((g) => g.team === "A");
                     const goalsB = fb.goals.filter((g) => g.team === "B");
                     return (
                       <div className="text-[11px] text-[#475569] space-y-1">
+                        {fb.breakActive && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold border border-amber-200 mr-2">
+                            {fb.breakLabel || "Half-Time Break"}
+                          </span>
+                        )}
                         {hasPenalties && (
                           <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold border border-amber-200">
-                            <span>Penalty Shootout:</span>
+                            <span>
+                              {shootout?.winnerCode
+                                ? `${shootout.winnerCode} won on pens:`
+                                : "Penalty Shootout:"}
+                            </span>
                             <span className="font-mono">
                               {match.team_a_code} {fb.teamAPenalties} – {fb.teamBPenalties} {match.team_b_code}
                             </span>

@@ -22,6 +22,7 @@ import {
   normalizeSportKey,
   parseCricketState,
   parseFootballState,
+  computeFootballShootoutStatus,
   computeCricketWinProbability,
   formatOvers,
   getCricketActiveInnings,
@@ -713,18 +714,26 @@ export function LiveMatchCarousel() {
                   );
                 })()}
 
-                {/* Football Mini-Scorecard (Goal Scorers & Penalty Shootout) */}
+                {/* Football Mini-Scorecard (Break, Goal Scorers & Penalty Shootout) */}
                 {normalizeSportKey(match.sport_name) === "football" && (() => {
                   const fb = parseFootballState(match.match_state, match.team_a_score, match.team_b_score);
                   const hasPenalties = fb.penaltyActive || fb.penaltyKicks.length > 0;
-                  if (fb.goals.length === 0 && !hasPenalties) return null;
+                  if (fb.goals.length === 0 && !hasPenalties && !fb.breakActive) return null;
+                  const shootout = hasPenalties
+                    ? computeFootballShootoutStatus(fb, match.team_a_code, match.team_b_code)
+                    : null;
                   const goalsA = fb.goals.filter((g) => g.team === "A");
                   const goalsB = fb.goals.filter((g) => g.team === "B");
                   return (
                     <div className="mb-2.5 p-2.5 rounded-lg bg-emerald-50/50 border border-emerald-200/80 text-[11px] space-y-1.5">
+                      {fb.breakActive && (
+                        <div className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-extrabold uppercase tracking-wider">
+                          {fb.breakLabel || "Half-Time Break"}
+                        </div>
+                      )}
                       {hasPenalties && (
-                        <div className="flex items-center justify-between text-[10px] font-extrabold text-amber-800 bg-amber-100/80 px-2 py-1 rounded border border-amber-200">
-                          <span>PENALTY SHOOTOUT</span>
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold text-amber-800 bg-amber-100/80 px-2 py-1 rounded border border-amber-200">
+                          <span>{shootout?.winnerCode ? `${shootout.winnerCode} WON ON PENS` : "PENALTY SHOOTOUT"}</span>
                           <span className="font-mono">
                             {match.team_a_code} {fb.teamAPenalties} – {fb.teamBPenalties} {match.team_b_code}
                           </span>

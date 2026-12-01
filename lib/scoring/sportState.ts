@@ -254,6 +254,8 @@ export interface FootballPenaltyKick {
 
 export interface FootballSnapshot {
   currentHalf: 1 | 2;
+  breakActive?: boolean;
+  breakLabel?: string | null;
   teamAGoals: number;
   teamBGoals: number;
   goals: FootballGoalEvent[];
@@ -266,6 +268,8 @@ export interface FootballSnapshot {
 export interface FootballMatchState {
   sport: "football";
   currentHalf: 1 | 2;
+  breakActive?: boolean;
+  breakLabel?: string | null;
   teamAGoals: number;
   teamBGoals: number;
   goals: FootballGoalEvent[];
@@ -2113,6 +2117,8 @@ export function createInitialFootballState(
   return {
     sport: "football",
     currentHalf: 1,
+    breakActive: false,
+    breakLabel: null,
     teamAGoals: Math.max(0, teamAGoals),
     teamBGoals: Math.max(0, teamBGoals),
     goals: [],
@@ -2168,6 +2174,8 @@ export function parseFootballState(
     return {
       sport: "football",
       currentHalf: obj.currentHalf === 2 ? 2 : 1,
+      breakActive: Boolean(obj.breakActive),
+      breakLabel: typeof obj.breakLabel === "string" ? obj.breakLabel : null,
       teamAGoals: Math.max(0, Number(obj.teamAGoals ?? aFallback) || 0),
       teamBGoals: Math.max(0, Number(obj.teamBGoals ?? bFallback) || 0),
       goals: normalizedGoals,
@@ -2186,6 +2194,8 @@ export function parseFootballState(
 function pushFootballSnapshot(state: FootballMatchState): FootballSnapshot[] {
   const snap: FootballSnapshot = {
     currentHalf: state.currentHalf,
+    breakActive: Boolean(state.breakActive),
+    breakLabel: state.breakLabel ?? null,
     teamAGoals: state.teamAGoals,
     teamBGoals: state.teamBGoals,
     goals: [...state.goals],
@@ -2220,9 +2230,61 @@ export function applyFootballGoal(
 
   return {
     ...state,
+    breakActive: false,
+    breakLabel: null,
     teamAGoals: team === "A" ? state.teamAGoals + 1 : state.teamAGoals,
     teamBGoals: team === "B" ? state.teamBGoals + 1 : state.teamBGoals,
     goals: [goal, ...state.goals].slice(0, MAX_EVENTS),
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function undoFootballGoal(
+  state: FootballMatchState,
+  team?: "A" | "B"
+): FootballMatchState {
+  const targetIdx = team
+    ? state.goals.findIndex((g) => g.team === team)
+    : state.goals.length > 0
+    ? 0
+    : -1;
+
+  const targetTeam =
+    team ?? (targetIdx !== -1 ? state.goals[targetIdx].team : null);
+  if (!targetTeam) return state;
+
+  const currentTeamGoals =
+    targetTeam === "A" ? state.teamAGoals : state.teamBGoals;
+  if (currentTeamGoals <= 0 && targetIdx === -1) return state;
+
+  const nextGoals =
+    targetIdx !== -1
+      ? state.goals.filter((_, i) => i !== targetIdx)
+      : state.goals;
+
+  return {
+    ...state,
+    teamAGoals:
+      targetTeam === "A" ? Math.max(0, state.teamAGoals - 1) : state.teamAGoals,
+    teamBGoals:
+      targetTeam === "B" ? Math.max(0, state.teamBGoals - 1) : state.teamBGoals,
+    goals: nextGoals,
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function setFootballBreak(
+  state: FootballMatchState,
+  active: boolean,
+  label: string = "Half-Time Break"
+): FootballMatchState {
+  if (Boolean(state.breakActive) === active && (!active || state.breakLabel === label)) {
+    return state;
+  }
+  return {
+    ...state,
+    breakActive: active,
+    breakLabel: active ? label : null,
     history: pushFootballSnapshot(state),
   };
 }
@@ -2245,10 +2307,12 @@ export function setFootballHalf(
   state: FootballMatchState,
   half: 1 | 2
 ): FootballMatchState {
-  if (state.currentHalf === half) return state;
+  if (state.currentHalf === half && !state.breakActive) return state;
   return {
     ...state,
     currentHalf: half,
+    breakActive: false,
+    breakLabel: null,
     history: pushFootballSnapshot(state),
   };
 }
@@ -2314,6 +2378,58 @@ export function getFootballDisplayScores(state: FootballMatchState): {
   };
 }
 
+export function computeFootballShootoutStatus(
+  state: FootballMatchState,
+  teamACode: string,
+  teamBCode: string
+): {
+  kicksA: number;
+  kicksB: number;
+  round: number;
+  isSuddenDeath: boolean;
+  winner: "A" | "B" | null;
+  winnerCode: string | null;
+  summaryText: string;
+} {
+  const kicksA = state.penaltyKicks.filter((k) => k.team === "A").length;
+  const kicksB = state.penaltyKicks.filter((k) => k.team === "B").length;
+  const maxKicks = Math.max(kicksA, kicksB);
+  const minKicks = Math.min(kicksA, kicksB);
+  const isSuddenDeath = minKicks >= 5 && state.teamAPenalties === state.teamBPenalties;
+  const round = Math.max(1, minKicks + 1);
+
+  let winner: "A" | "B" | null = null;
+  if (maxKicks <= 5 && !(kicksA === 5 && kicksB === 5)) {
+    const remA = 5 - kicksA;
+    const remB = 5 - kicksB;
+    if (state.teamAPenalties - state.teamBPenalties > remB) {
+      winner = "A";
+    } else if (state.teamBPenalties - state.teamAPenalties > remA) {
+      winner = "B";
+    }
+  } else if (kicksA === kicksB && state.teamAPenalties !== state.teamBPenalties) {
+    winner = state.teamAPenalties > state.teamBPenalties ? "A" : "B";
+  }
+
+  const winnerCode =
+    winner === "A" ? teamACode : winner === "B" ? teamBCode : null;
+  const summaryText = winnerCode
+    ? `${winnerCode} won on penalties (${state.teamAPenalties}–${state.teamBPenalties})`
+    : isSuddenDeath
+    ? `Sudden Death • Pens ${state.teamAPenalties}–${state.teamBPenalties}`
+    : `Round ${Math.min(5, round)} • Pens ${state.teamAPenalties}–${state.teamBPenalties}`;
+
+  return {
+    kicksA,
+    kicksB,
+    round,
+    isSuddenDeath,
+    winner,
+    winnerCode,
+    summaryText,
+  };
+}
+
 // ==============================================================================
 // GENERIC SPORT EVENT STATE (Volleyball / Others)
 // ==============================================================================
@@ -2362,6 +2478,9 @@ export function getMatchSummaryDetail(
   }
   if (sportKey === "football") {
     const fState = parseFootballState(matchState, teamAScore, teamBScore);
+    if (fState.breakActive) {
+      return fState.breakLabel || "Half-Time Break";
+    }
     if (fState.penaltyActive || fState.penaltyKicks.length > 0) {
       return `Pens ${fState.teamAPenalties}-${fState.teamBPenalties}`;
     }

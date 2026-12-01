@@ -1,14 +1,17 @@
 "use client";
 
 import React, { useState } from "react";
-import { RotateCcw, CheckCircle2, XCircle, Trophy, Target, UserCheck } from "lucide-react";
+import { RotateCcw, CheckCircle2, XCircle, Trophy, Target, UserCheck, PauseCircle } from "lucide-react";
 import {
   FootballMatchState,
   applyFootballGoal,
   applyFootballPenaltyKick,
+  computeFootballShootoutStatus,
+  setFootballBreak,
   setFootballHalf,
   toggleFootballPenaltyShootout,
   undoFootballAction,
+  undoFootballGoal,
 } from "@/lib/scoring/sportState";
 
 interface FootballPlayerOption {
@@ -192,15 +195,31 @@ export function FootballScorerPanel({
           )}
         </div>
 
-        {/* Action Button: +1 Goal */}
-        <div>
+        {/* Action Buttons: +1 Goal & Undo Goal */}
+        <div className="grid grid-cols-3 gap-2.5">
           <button
             type="button"
             disabled={isLocked}
             onClick={() => handleGoal(team)}
-            className="w-full h-12 rounded-xl bg-emerald-50 border-2 border-emerald-400 hover:bg-emerald-100 text-emerald-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
+            className="col-span-2 h-12 rounded-xl bg-emerald-50 border-2 border-emerald-400 hover:bg-emerald-100 text-emerald-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
           >
             +1 Goal{selectedScorer.trim() ? ` (${selectedScorer.trim()})` : ""}
+          </button>
+
+          <button
+            type="button"
+            disabled={isLocked || (goals <= 0 && teamGoalsList.length === 0)}
+            onClick={() => {
+              const next = undoFootballGoal(state, team);
+              onChangeState(
+                next,
+                `Undo Goal (${code}) • ${teamACode} ${next.teamAGoals} - ${next.teamBGoals} ${teamBCode}`
+              );
+            }}
+            className="h-12 rounded-xl bg-white border-2 border-slate-300 hover:border-rose-400 hover:bg-rose-50 text-slate-800 hover:text-rose-800 font-extrabold text-xs shadow-xs inline-flex items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Undo Goal</span>
           </button>
         </div>
 
@@ -279,6 +298,29 @@ export function FootballScorerPanel({
               LIVE
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={isLocked}
+            onClick={() => {
+              const nextActive = !state.breakActive;
+              const next = setFootballBreak(state, nextActive, "Half-Time Break");
+              onChangeState(
+                next,
+                nextActive
+                  ? `Half-Time Break • ${teamACode} ${next.teamAGoals} - ${next.teamBGoals} ${teamBCode}`
+                  : `Play resumed • Half ${next.currentHalf}`
+              );
+            }}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-extrabold inline-flex items-center gap-1.5 transition-all ${
+              state.breakActive
+                ? "bg-amber-500 border-amber-600 text-white shadow-xs"
+                : "bg-white border-[#E2E8F0] text-[#475569] hover:border-amber-300 hover:text-amber-900"
+            }`}
+          >
+            <PauseCircle className="w-3.5 h-3.5" />
+            <span>{state.breakActive ? "Break Active" : "Half-Time Break"}</span>
+          </button>
         </div>
 
         <button
@@ -321,150 +363,171 @@ export function FootballScorerPanel({
       </div>
 
       {/* Penalty Shootout Section (When Tied or Active) */}
-      {showPenaltySection && (
-        <div className="p-5 rounded-2xl bg-amber-50/50 border-2 border-amber-300 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-amber-200">
-            <div className="flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-amber-700" />
-              <h3 className="text-sm font-extrabold text-amber-950">
-                Penalty Shootout {isTied ? "(Match Tied)" : ""}
-              </h3>
-              <span className="px-2.5 py-0.5 rounded-full bg-white border border-amber-300 font-mono text-xs font-extrabold text-[#0F172A]">
-                {teamACode} {state.teamAPenalties} – {state.teamBPenalties} {teamBCode}
-              </span>
+      {showPenaltySection && (() => {
+        const shootout = computeFootballShootoutStatus(state, teamACode, teamBCode);
+        return (
+          <div className="p-5 rounded-2xl bg-amber-50/50 border-2 border-amber-300 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-amber-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-700" />
+                <h3 className="text-sm font-extrabold text-amber-950">
+                  Penalty Shootout {isTied ? "(Scores Equal)" : ""}
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-white border border-amber-300 font-mono text-xs font-extrabold text-[#0F172A]">
+                  {teamACode} {state.teamAPenalties} – {state.teamBPenalties} {teamBCode}
+                </span>
+                {state.penaltyActive && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900">
+                    {shootout.isSuddenDeath
+                      ? `Sudden Death • Round ${shootout.round}`
+                      : `Round ${Math.min(5, shootout.round)} of 5`}
+                  </span>
+                )}
+              </div>
+
+              {!state.penaltyActive && (
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={() =>
+                    onChangeState(
+                      toggleFootballPenaltyShootout(state, true),
+                      `Penalty Shootout started (${teamACode} vs ${teamBCode})`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                >
+                  Start Penalty Shootout
+                </button>
+              )}
             </div>
 
-            {!state.penaltyActive && (
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={() =>
-                  onChangeState(
-                    toggleFootballPenaltyShootout(state, true),
-                    `Penalty Shootout started (${teamACode} vs ${teamBCode})`
-                  )
-                }
-                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
-              >
-                Start Penalty Shootout
-              </button>
+            {shootout.winnerCode && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-extrabold text-emerald-900 flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  Shootout Winner: {shootout.winnerCode} ({state.teamAPenalties}–{state.teamBPenalties} on penalties)
+                </span>
+              </div>
+            )}
+
+            {state.penaltyActive && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                {([
+                  {
+                    team: "A" as const,
+                    code: teamACode,
+                    players: teamAPlayers,
+                    kicker: penKickerA,
+                    setKicker: setPenKickerA,
+                    kicks: state.penaltyKicks.filter((k) => k.team === "A"),
+                  },
+                  {
+                    team: "B" as const,
+                    code: teamBCode,
+                    players: teamBPlayers,
+                    kicker: penKickerB,
+                    setKicker: setPenKickerB,
+                    kicks: state.penaltyKicks.filter((k) => k.team === "B"),
+                  },
+                ]).map((side) => (
+                  <div
+                    key={side.team}
+                    className="p-4 rounded-xl bg-white border border-amber-200 space-y-3"
+                  >
+                    <div className="flex items-center justify-between font-extrabold text-[#0F172A]">
+                      <span>{side.code} Penalty Kick</span>
+                      <span className="font-mono text-amber-900">
+                        Goals: {side.team === "A" ? state.teamAPenalties : state.teamBPenalties} • Shots: {side.kicks.length}
+                      </span>
+                    </div>
+
+                    {side.players.length > 0 && (
+                      <select
+                        value={side.kicker}
+                        disabled={isLocked}
+                        onChange={(e) => side.setKicker(e.target.value)}
+                        className="w-full h-8 px-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                      >
+                        <option value="">Select Kicker (Optional)</option>
+                        {side.players.map((p) => (
+                          <option key={p.id} value={p.full_name}>
+                            {p.full_name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => {
+                          const next = applyFootballPenaltyKick(
+                            state,
+                            side.team,
+                            true,
+                            side.kicker || null
+                          );
+                          const nextStatus = computeFootballShootoutStatus(next, teamACode, teamBCode);
+                          side.setKicker("");
+                          onChangeState(
+                            next,
+                            `Penalty GOAL (${side.code}) • ${nextStatus.summaryText}`
+                          );
+                        }}
+                        className="h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Goal ✓</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => {
+                          const next = applyFootballPenaltyKick(
+                            state,
+                            side.team,
+                            false,
+                            side.kicker || null
+                          );
+                          const nextStatus = computeFootballShootoutStatus(next, teamACode, teamBCode);
+                          side.setKicker("");
+                          onChangeState(
+                            next,
+                            `Penalty MISS (${side.code}) • ${nextStatus.summaryText}`
+                          );
+                        }}
+                        className="h-10 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold inline-flex items-center justify-center gap-1"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Miss ✗</span>
+                      </button>
+                    </div>
+
+                    {side.kicks.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        {side.kicks.map((k, idx) => (
+                          <span
+                            key={k.id}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              k.scored
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            R{idx + 1} {k.scored ? "✓" : "✗"} {k.playerName || ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
-
-          {state.penaltyActive && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              {([
-                {
-                  team: "A" as const,
-                  code: teamACode,
-                  players: teamAPlayers,
-                  kicker: penKickerA,
-                  setKicker: setPenKickerA,
-                  kicks: state.penaltyKicks.filter((k) => k.team === "A"),
-                },
-                {
-                  team: "B" as const,
-                  code: teamBCode,
-                  players: teamBPlayers,
-                  kicker: penKickerB,
-                  setKicker: setPenKickerB,
-                  kicks: state.penaltyKicks.filter((k) => k.team === "B"),
-                },
-              ]).map((side) => (
-                <div
-                  key={side.team}
-                  className="p-4 rounded-xl bg-white border border-amber-200 space-y-3"
-                >
-                  <div className="flex items-center justify-between font-extrabold text-[#0F172A]">
-                    <span>{side.code} Penalty Kick</span>
-                    <span className="font-mono text-amber-900">
-                      Scored: {side.team === "A" ? state.teamAPenalties : state.teamBPenalties}
-                    </span>
-                  </div>
-
-                  {side.players.length > 0 && (
-                    <select
-                      value={side.kicker}
-                      disabled={isLocked}
-                      onChange={(e) => side.setKicker(e.target.value)}
-                      className="w-full h-8 px-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
-                    >
-                      <option value="">Select Kicker (Optional)</option>
-                      {side.players.map((p) => (
-                        <option key={p.id} value={p.full_name}>
-                          {p.full_name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={isLocked}
-                      onClick={() => {
-                        const next = applyFootballPenaltyKick(
-                          state,
-                          side.team,
-                          true,
-                          side.kicker || null
-                        );
-                        side.setKicker("");
-                        onChangeState(
-                          next,
-                          `Penalty GOAL (${side.code}) • Pens: ${teamACode} ${next.teamAPenalties} - ${next.teamBPenalties} ${teamBCode}`
-                        );
-                      }}
-                      className="h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center justify-center gap-1"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Goal ✓</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLocked}
-                      onClick={() => {
-                        const next = applyFootballPenaltyKick(
-                          state,
-                          side.team,
-                          false,
-                          side.kicker || null
-                        );
-                        side.setKicker("");
-                        onChangeState(
-                          next,
-                          `Penalty MISS (${side.code}) • Pens: ${teamACode} ${next.teamAPenalties} - ${next.teamBPenalties} ${teamBCode}`
-                        );
-                      }}
-                      className="h-10 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold inline-flex items-center justify-center gap-1"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      <span>Miss ✗</span>
-                    </button>
-                  </div>
-
-                  {side.kicks.length > 0 && (
-                    <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                      {side.kicks.map((k, idx) => (
-                        <span
-                          key={k.id}
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            k.scored
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-rose-100 text-rose-800"
-                          }`}
-                        >
-                          {k.scored ? "✓" : "✗"} {k.playerName || `#${idx + 1}`}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
