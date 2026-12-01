@@ -1,8 +1,8 @@
 "use client";
 
-import React from "react";
-import { Flame, Shield, Zap, Users } from "lucide-react";
-import { KabaddiMatchState } from "@/lib/scoring/sportState";
+import React, { useEffect, useState } from "react";
+import { Flame, Shield, Zap, Users, Clock, Timer } from "lucide-react";
+import { KabaddiMatchState, getKabaddiLiveClock } from "@/lib/scoring/sportState";
 
 interface KabaddiScorecardProps {
   status: string;
@@ -49,6 +49,15 @@ export function KabaddiScorecard({
   const raidingCode = matchState.raidingTeam === "A" ? teamACode : teamBCode;
   const raidingColor = matchState.raidingTeam === "A" ? teamAColor : teamBColor;
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!matchState.halfTimerRunning && !matchState.raidTimerRunning) return;
+    const id = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [matchState.halfTimerRunning, matchState.raidTimerRunning]);
+
+  const liveClock = getKabaddiLiveClock(matchState, nowMs);
+
   const statRows = [
     { label: "Raid Points", a: matchState.teamARaidPts, b: matchState.teamBRaidPts },
     { label: "Tackle Points", a: matchState.teamATacklePts, b: matchState.teamBTacklePts },
@@ -80,6 +89,29 @@ export function KabaddiScorecard({
           <span className="text-xs font-extrabold tracking-wide uppercase text-slate-200">
             Kabaddi • Half {matchState.currentHalf}
           </span>
+          {!isCompleted && (
+            <div className="inline-flex items-center gap-2 ml-1">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 font-mono text-[11px] font-bold text-white">
+                <Clock className="w-3 h-3 text-slate-300" />
+                {liveClock.halfClockDisplay}
+                {!matchState.halfTimerRunning && (
+                  <span className="text-[9px] text-amber-300 ml-0.5">PAUSED</span>
+                )}
+              </span>
+              {(matchState.raidTimerRunning || liveClock.raidRemainingSeconds < matchState.raidDurationSeconds) && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono text-[11px] font-bold ${
+                    liveClock.raidRemainingSeconds <= 5
+                      ? "bg-red-600 text-white"
+                      : "bg-amber-500/20 text-amber-200 border border-amber-400/30"
+                  }`}
+                >
+                  <Timer className="w-3 h-3" />
+                  {liveClock.raidClockDisplay}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {!isCompleted && (

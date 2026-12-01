@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { RotateCcw, Flame, Shield, Zap, ArrowLeftRight, Minus, Plus } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { RotateCcw, Flame, Shield, Zap, ArrowLeftRight, Minus, Plus, Clock, Play, Pause, Timer } from "lucide-react";
 import {
   KabaddiMatchState,
   applyKabaddiAction,
@@ -13,9 +13,15 @@ import {
   applyKabaddiSelfOut,
   applyKabaddiTackle,
   applyKabaddiTechnicalPoint,
+  getKabaddiLiveClock,
+  resetKabaddiHalfTimer,
+  resetKabaddiRaidTimer,
   setKabaddiHalf,
+  setKabaddiHalfDuration,
   setKabaddiOnMat,
   setKabaddiRaidingTeam,
+  toggleKabaddiHalfTimer,
+  toggleKabaddiRaidTimer,
   undoKabaddiAction,
 } from "@/lib/scoring/sportState";
 
@@ -67,6 +73,15 @@ export function KabaddiScorerPanel({
 
   const bonusEligible = defendingOnMat >= 6;
   const superTackleActive = defendingOnMat <= 3;
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!state.halfTimerRunning && !state.raidTimerRunning) return;
+    const id = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [state.halfTimerRunning, state.raidTimerRunning]);
+
+  const liveClock = getKabaddiLiveClock(state, nowMs);
 
   const handleRaid = (touchPoints: number, bonusApplied: boolean) => {
     if (isLocked) return;
@@ -188,6 +203,166 @@ export function KabaddiScorerPanel({
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Undo ({state.history.length})</span>
         </button>
+      </div>
+
+      {/* Half Timer & 30s Raid Timer Strip */}
+      <div className="p-4 rounded-xl bg-white border border-[#E2E8F0] grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Half Timer */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+          <div className="flex items-center gap-2.5">
+            <Clock className="w-4 h-4 text-[#1E3A8A]" />
+            <div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Half {state.currentHalf} Clock
+              </div>
+              <div
+                className={`text-2xl font-black font-mono tabular-nums ${
+                  liveClock.halfRemainingSeconds <= 30 && state.halfTimerRunning
+                    ? "text-[#DC2626]"
+                    : "text-[#0F172A]"
+                }`}
+              >
+                {liveClock.halfClockDisplay}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              disabled={isLocked || state.halfTimerRunning}
+              value={state.halfDurationMinutes}
+              onChange={(e) =>
+                onChangeState(
+                  setKabaddiHalfDuration(state, Number(e.target.value)),
+                  `Half duration set to ${e.target.value} min`
+                )
+              }
+              aria-label="Minutes per half"
+              className="h-8 px-2 rounded bg-white border border-[#E2E8F0] text-xs font-bold text-[#0F172A] disabled:opacity-60"
+            >
+              {[5, 10, 15, 20].map((m) => (
+                <option key={m} value={m}>
+                  {m}m / half
+                </option>
+              ))}
+            </select>
+
+            {state.halfTimerRunning ? (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={() =>
+                  onChangeState(
+                    toggleKabaddiHalfTimer(state, false),
+                    `Half ${state.currentHalf} clock paused (${liveClock.halfClockDisplay})`
+                  )
+                }
+                className="h-8 px-3 rounded bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold inline-flex items-center gap-1"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={() =>
+                  onChangeState(
+                    toggleKabaddiHalfTimer(state, true),
+                    `Half ${state.currentHalf} clock running`
+                  )
+                }
+                className="h-8 px-3 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Continue</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() =>
+                onChangeState(
+                  resetKabaddiHalfTimer(state),
+                  `Half ${state.currentHalf} clock reset`
+                )
+              }
+              className="h-8 px-2.5 rounded bg-white border border-[#E2E8F0] hover:bg-slate-100 text-xs font-bold text-slate-700"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+
+        {/* 30s Raid Timer */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+          <div className="flex items-center gap-2.5">
+            <Timer className="w-4 h-4 text-[#DC2626]" />
+            <div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Raid Timer ({raidingCode})
+              </div>
+              <div
+                className={`text-2xl font-black font-mono tabular-nums ${
+                  liveClock.raidRemainingSeconds <= 5
+                    ? "text-[#DC2626]"
+                    : "text-[#0F172A]"
+                }`}
+              >
+                {liveClock.raidClockDisplay}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {state.raidTimerRunning ? (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={() =>
+                  onChangeState(
+                    toggleKabaddiRaidTimer(state, false),
+                    `Raid timer paused (${liveClock.raidClockDisplay})`
+                  )
+                }
+                className="h-8 px-3 rounded bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold inline-flex items-center gap-1"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={() =>
+                  onChangeState(
+                    toggleKabaddiRaidTimer(state, true),
+                    `Raid timer started (${raidingCode})`
+                  )
+                }
+                className="h-8 px-3 rounded bg-[#1E3A8A] hover:bg-[#1E3A8A]/90 text-white text-xs font-extrabold inline-flex items-center gap-1"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Start Raid</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() =>
+                onChangeState(
+                  resetKabaddiRaidTimer(state, true),
+                  `Raid timer reset to 30s (${raidingCode})`
+                )
+              }
+              className="h-8 px-2.5 rounded bg-white border border-[#E2E8F0] hover:bg-slate-100 text-xs font-bold text-slate-700"
+            >
+              Reset 30s
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Team Score & On-Mat Cards */}

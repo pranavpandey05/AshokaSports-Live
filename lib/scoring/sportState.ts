@@ -192,6 +192,14 @@ export interface KabaddiSnapshot {
   teamBSuperRaids: number;
   teamASuperTackles: number;
   teamBSuperTackles: number;
+  halfDurationMinutes?: number;
+  halfRemainingSeconds?: number;
+  halfTimerRunning?: boolean;
+  halfTimerUpdatedAt?: string | null;
+  raidDurationSeconds?: number;
+  raidRemainingSeconds?: number;
+  raidTimerRunning?: boolean;
+  raidTimerUpdatedAt?: string | null;
   events: KabaddiEvent[];
 }
 
@@ -216,6 +224,14 @@ export interface KabaddiMatchState {
   teamBSuperRaids: number;
   teamASuperTackles: number;
   teamBSuperTackles: number;
+  halfDurationMinutes: number;
+  halfRemainingSeconds: number;
+  halfTimerRunning: boolean;
+  halfTimerUpdatedAt: string | null;
+  raidDurationSeconds: number;
+  raidRemainingSeconds: number;
+  raidTimerRunning: boolean;
+  raidTimerUpdatedAt: string | null;
   events: KabaddiEvent[];
   history: KabaddiSnapshot[];
 }
@@ -1458,6 +1474,14 @@ export function createInitialKabaddiState(
     teamBSuperRaids: 0,
     teamASuperTackles: 0,
     teamBSuperTackles: 0,
+    halfDurationMinutes: 20,
+    halfRemainingSeconds: 20 * 60,
+    halfTimerRunning: false,
+    halfTimerUpdatedAt: null,
+    raidDurationSeconds: 30,
+    raidRemainingSeconds: 30,
+    raidTimerRunning: false,
+    raidTimerUpdatedAt: null,
     events: [],
     history: [],
   };
@@ -1497,6 +1521,24 @@ export function parseKabaddiState(
       teamBSuperRaids: Number(obj.teamBSuperRaids) || 0,
       teamASuperTackles: Number(obj.teamASuperTackles) || 0,
       teamBSuperTackles: Number(obj.teamBSuperTackles) || 0,
+      halfDurationMinutes:
+        Number(obj.halfDurationMinutes) > 0 ? Math.round(Number(obj.halfDurationMinutes)) : 20,
+      halfRemainingSeconds:
+        obj.halfRemainingSeconds !== undefined
+          ? Math.max(0, Math.round(Number(obj.halfRemainingSeconds) || 0))
+          : (Number(obj.halfDurationMinutes) > 0 ? Math.round(Number(obj.halfDurationMinutes)) : 20) * 60,
+      halfTimerRunning: Boolean(obj.halfTimerRunning),
+      halfTimerUpdatedAt:
+        typeof obj.halfTimerUpdatedAt === "string" ? obj.halfTimerUpdatedAt : null,
+      raidDurationSeconds:
+        Number(obj.raidDurationSeconds) > 0 ? Math.round(Number(obj.raidDurationSeconds)) : 30,
+      raidRemainingSeconds:
+        obj.raidRemainingSeconds !== undefined
+          ? Math.max(0, Math.round(Number(obj.raidRemainingSeconds) || 0))
+          : 30,
+      raidTimerRunning: Boolean(obj.raidTimerRunning),
+      raidTimerUpdatedAt:
+        typeof obj.raidTimerUpdatedAt === "string" ? obj.raidTimerUpdatedAt : null,
       events: Array.isArray(obj.events) ? obj.events : [],
       history: Array.isArray(obj.history) ? obj.history : [],
     };
@@ -1527,9 +1569,114 @@ function pushKabaddiSnapshot(state: KabaddiMatchState): KabaddiSnapshot[] {
     teamBSuperRaids: state.teamBSuperRaids,
     teamASuperTackles: state.teamASuperTackles,
     teamBSuperTackles: state.teamBSuperTackles,
+    halfDurationMinutes: state.halfDurationMinutes,
+    halfRemainingSeconds: state.halfRemainingSeconds,
+    halfTimerRunning: state.halfTimerRunning,
+    halfTimerUpdatedAt: state.halfTimerUpdatedAt,
+    raidDurationSeconds: state.raidDurationSeconds,
+    raidRemainingSeconds: state.raidRemainingSeconds,
+    raidTimerRunning: state.raidTimerRunning,
+    raidTimerUpdatedAt: state.raidTimerUpdatedAt,
     events: [...state.events],
   };
   return [...state.history, snap].slice(-MAX_HISTORY);
+}
+
+export function formatClockMMSS(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds || 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function getKabaddiLiveClock(
+  state: KabaddiMatchState,
+  nowMs: number = Date.now()
+): {
+  halfRemainingSeconds: number;
+  halfClockDisplay: string;
+  raidRemainingSeconds: number;
+  raidClockDisplay: string;
+} {
+  let halfRem = state.halfRemainingSeconds;
+  if (state.halfTimerRunning && state.halfTimerUpdatedAt) {
+    const elapsed = Math.max(0, Math.floor((nowMs - Date.parse(state.halfTimerUpdatedAt)) / 1000));
+    halfRem = Math.max(0, state.halfRemainingSeconds - elapsed);
+  }
+
+  let raidRem = state.raidRemainingSeconds;
+  if (state.raidTimerRunning && state.raidTimerUpdatedAt) {
+    const elapsed = Math.max(0, Math.floor((nowMs - Date.parse(state.raidTimerUpdatedAt)) / 1000));
+    raidRem = Math.max(0, state.raidRemainingSeconds - elapsed);
+  }
+
+  return {
+    halfRemainingSeconds: halfRem,
+    halfClockDisplay: formatClockMMSS(halfRem),
+    raidRemainingSeconds: raidRem,
+    raidClockDisplay: `${String(raidRem).padStart(2, "0")}s`,
+  };
+}
+
+export function setKabaddiHalfDuration(
+  state: KabaddiMatchState,
+  minutes: number
+): KabaddiMatchState {
+  const safeMins = Math.max(1, Math.min(45, Math.round(minutes) || 20));
+  return {
+    ...state,
+    halfDurationMinutes: safeMins,
+    halfRemainingSeconds: safeMins * 60,
+    halfTimerRunning: false,
+    halfTimerUpdatedAt: null,
+  };
+}
+
+export function toggleKabaddiHalfTimer(
+  state: KabaddiMatchState,
+  running: boolean
+): KabaddiMatchState {
+  const clock = getKabaddiLiveClock(state);
+  return {
+    ...state,
+    halfRemainingSeconds: clock.halfRemainingSeconds,
+    halfTimerRunning: running && clock.halfRemainingSeconds > 0,
+    halfTimerUpdatedAt: running && clock.halfRemainingSeconds > 0 ? new Date().toISOString() : null,
+  };
+}
+
+export function resetKabaddiHalfTimer(state: KabaddiMatchState): KabaddiMatchState {
+  return {
+    ...state,
+    halfRemainingSeconds: state.halfDurationMinutes * 60,
+    halfTimerRunning: false,
+    halfTimerUpdatedAt: null,
+  };
+}
+
+export function toggleKabaddiRaidTimer(
+  state: KabaddiMatchState,
+  running: boolean
+): KabaddiMatchState {
+  const clock = getKabaddiLiveClock(state);
+  return {
+    ...state,
+    raidRemainingSeconds: clock.raidRemainingSeconds,
+    raidTimerRunning: running && clock.raidRemainingSeconds > 0,
+    raidTimerUpdatedAt: running && clock.raidRemainingSeconds > 0 ? new Date().toISOString() : null,
+  };
+}
+
+export function resetKabaddiRaidTimer(
+  state: KabaddiMatchState,
+  autoStart: boolean = true
+): KabaddiMatchState {
+  return {
+    ...state,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerRunning: autoStart,
+    raidTimerUpdatedAt: autoStart ? new Date().toISOString() : null,
+  };
 }
 
 export function setKabaddiRaidingTeam(
@@ -1537,10 +1684,14 @@ export function setKabaddiRaidingTeam(
   raidingTeam: "A" | "B",
   raiderName?: string | null
 ): KabaddiMatchState {
+  const switched = state.raidingTeam !== raidingTeam;
   return {
     ...state,
     raidingTeam,
     activeRaiderName: raiderName !== undefined ? raiderName : null,
+    raidRemainingSeconds: switched ? state.raidDurationSeconds : state.raidRemainingSeconds,
+    raidTimerUpdatedAt:
+      switched && state.raidTimerRunning ? new Date().toISOString() : state.raidTimerUpdatedAt,
   };
 }
 
@@ -1622,6 +1773,8 @@ export function applyKabaddiRaid(
     ...state,
     raidingTeam: defendingTeam,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     teamAPoints: raidingTeam === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
     teamBPoints: raidingTeam === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
     teamAOnMat: raidingTeam === "A" ? nextRaidingOnMat : nextDefendingOnMat,
@@ -1688,6 +1841,8 @@ export function applyKabaddiTackle(
     ...state,
     raidingTeam: defendingTeam,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     teamAPoints: defendingTeam === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
     teamBPoints: defendingTeam === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
     teamAOnMat: defendingTeam === "A" ? nextDefendingOnMat : nextRaidingOnMat,
@@ -1725,6 +1880,8 @@ export function applyKabaddiEmptyRaid(
     ...state,
     raidingTeam: nextRaiding,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     events: [event, ...state.events].slice(0, MAX_EVENTS),
     history: pushKabaddiSnapshot(state),
   };
@@ -1795,6 +1952,8 @@ export function applyKabaddiSelfOut(
     ...state,
     raidingTeam: defendingTeam,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     teamAPoints: defendingTeam === "A" ? state.teamAPoints + totalDefAwarded : state.teamAPoints,
     teamBPoints: defendingTeam === "B" ? state.teamBPoints + totalDefAwarded : state.teamBPoints,
     teamAOnMat: defendingTeam === "A" ? nextDefendingOnMat : nextRaidingOnMat,
@@ -1861,6 +2020,8 @@ export function applyKabaddiDefenderLineOut(
     ...state,
     raidingTeam: defendingTeam,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     teamAPoints: raidingTeam === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
     teamBPoints: raidingTeam === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
     teamAOnMat: raidingTeam === "A" ? nextRaidingOnMat : nextDefendingOnMat,
@@ -1929,6 +2090,8 @@ export function applyKabaddiBonusAndTackle(
     ...state,
     raidingTeam: defendingTeam,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     teamAPoints:
       state.teamAPoints +
       (raidingTeam === "A" ? bonusPts : totalDefAwarded),
@@ -2008,6 +2171,8 @@ export function applyKabaddiBothOut(
     ...state,
     raidingTeam: defendingTeam,
     activeRaiderName: null,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? new Date().toISOString() : null,
     teamAPoints:
       state.teamAPoints + (raidingTeam === "A" ? totalRaidAwarded : totalDefAwarded),
     teamBPoints:
@@ -2078,6 +2243,7 @@ export function applyKabaddiAction(
 
 export function setKabaddiHalf(state: KabaddiMatchState, half: 1 | 2): KabaddiMatchState {
   if (state.currentHalf === half) return state;
+  const nowIso = new Date().toISOString();
   const event: KabaddiEvent = {
     id: `kb-half-${Date.now()}`,
     team: "A",
@@ -2085,11 +2251,16 @@ export function setKabaddiHalf(state: KabaddiMatchState, half: 1 | 2): KabaddiMa
     label: `Half ${half} Started`,
     points: 0,
     kind: "HALF",
-    timestamp: new Date().toISOString(),
+    timestamp: nowIso,
   };
   return {
     ...state,
     currentHalf: half,
+    halfRemainingSeconds: state.halfDurationMinutes * 60,
+    halfTimerRunning: true,
+    halfTimerUpdatedAt: nowIso,
+    raidRemainingSeconds: state.raidDurationSeconds,
+    raidTimerUpdatedAt: state.raidTimerRunning ? nowIso : null,
     events: [event, ...state.events].slice(0, MAX_EVENTS),
     history: pushKabaddiSnapshot(state),
   };
@@ -2505,4 +2676,72 @@ export function isMissingMatchColumnError(error: any): boolean {
     msg.includes("match_state") ||
     msg.includes("total_overs")
   );
+}
+
+export function computeUniversalWinProbability(
+  sportName: string,
+  matchState: unknown,
+  teamACode: string,
+  teamBCode: string,
+  teamAScore?: string | number | null,
+  teamBScore?: string | number | null,
+  totalOvers?: number | null
+): {
+  teamAProb: number;
+  teamBProb: number;
+  favoredCode: string;
+  favoredProb: number;
+} | null {
+  const sportKey = normalizeSportKey(sportName);
+
+  if (sportKey === "cricket") {
+    const cState = parseCricketState(matchState, teamAScore, teamBScore, totalOvers);
+    return computeCricketWinProbability(cState, teamACode, teamBCode);
+  }
+
+  let teamAProb = 50;
+
+  if (sportKey === "kabaddi") {
+    const kState = parseKabaddiState(matchState, teamAScore, teamBScore);
+    const diff = kState.teamAPoints - kState.teamBPoints;
+    const matDiff = kState.teamAOnMat - kState.teamBOnMat;
+    const clock = getKabaddiLiveClock(kState);
+    const totalHalfSec = Math.max(60, kState.halfDurationMinutes * 60);
+    const halfElapsed = 1 - clock.halfRemainingSeconds / totalHalfSec;
+    const elapsedRatio =
+      kState.currentHalf === 2 ? 0.5 + halfElapsed * 0.5 : halfElapsed * 0.5;
+    const progress = Math.max(0.15, Math.min(1, elapsedRatio || (kState.events.length > 0 ? 0.25 : 0.15)));
+    const scale = 12 - progress * 5.5;
+    const maxSwing = 22 + progress * 24;
+    const shift = maxSwing * Math.tanh(diff / scale + matDiff * 0.1);
+    teamAProb = Math.min(95, Math.max(5, Math.round(50 + shift)));
+  } else if (sportKey === "football") {
+    const fState = parseFootballState(matchState, teamAScore, teamBScore);
+    if (fState.penaltyActive || fState.penaltyKicks.length > 0) {
+      const shootout = computeFootballShootoutStatus(fState, teamACode, teamBCode);
+      if (shootout.winner === "A") {
+        teamAProb = 99;
+      } else if (shootout.winner === "B") {
+        teamAProb = 1;
+      } else {
+        const penDiff = fState.teamAPenalties - fState.teamBPenalties;
+        teamAProb = Math.min(92, Math.max(8, Math.round(50 + 36 * Math.tanh(penDiff * 0.7))));
+      }
+    } else {
+      const diff = fState.teamAGoals - fState.teamBGoals;
+      const maxSwing = fState.currentHalf === 2 ? 42 : 30;
+      teamAProb = Math.min(94, Math.max(6, Math.round(50 + maxSwing * Math.tanh(diff * 0.75))));
+    }
+  } else {
+    const a = parseInt(String(teamAScore ?? "0"), 10) || 0;
+    const b = parseInt(String(teamBScore ?? "0"), 10) || 0;
+    const diff = a - b;
+    const scale = Math.max(6, (a + b) * 0.35);
+    teamAProb = Math.min(88, Math.max(12, Math.round(50 + 35 * Math.tanh(diff / scale))));
+  }
+
+  const teamBProb = 100 - teamAProb;
+  const favoredCode = teamAProb >= teamBProb ? teamACode : teamBCode;
+  const favoredProb = Math.max(teamAProb, teamBProb);
+  return { teamAProb, teamBProb, favoredCode, favoredProb };
 }

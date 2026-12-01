@@ -21,9 +21,11 @@ import {
   isMissingMatchColumnError,
   normalizeSportKey,
   parseCricketState,
+  parseKabaddiState,
   parseFootballState,
   computeFootballShootoutStatus,
-  computeCricketWinProbability,
+  computeUniversalWinProbability,
+  getKabaddiLiveClock,
   formatOvers,
   getCricketActiveInnings,
   getCurrentOverEvents,
@@ -59,8 +61,20 @@ const FALLBACK_MATCHES: CarouselMatch[] = [];
 export function LiveMatchCarousel() {
   const [matches, setMatches] = useState<CarouselMatch[]>(FALLBACK_MATCHES);
   const [viewFilter, setViewFilter] = useState<"live" | "completed">("live");
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const hasUserSelectedFilterRef = useRef(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const hasRunningClock = matches.some((m) => {
+      if (m.status !== "live" || normalizeSportKey(m.sport_name) !== "kabaddi") return false;
+      const k = parseKabaddiState(m.match_state, m.team_a_score, m.team_b_score);
+      return k.halfTimerRunning || k.raidTimerRunning;
+    });
+    if (!hasRunningClock) return;
+    const id = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [matches]);
 
   const fetchMatches = async () => {
     try {
@@ -453,7 +467,7 @@ export function LiveMatchCarousel() {
                   : visibleMatches.length === 2
                   ? "w-full min-w-full sm:min-w-0 sm:w-[340px] md:w-full shrink-0 snap-start"
                   : "w-full min-w-full sm:min-w-0 sm:w-[340px] shrink-0 snap-start"
-              } bg-white border rounded-xl p-4 sm:p-5 shadow-xs flex flex-col justify-between transition-all hover:shadow-md ${
+              } bg-white border rounded-xl p-4 sm:p-5 shadow-xs h-full flex flex-col justify-between transition-all hover:shadow-md ${
                 isLive
                   ? "border-[#DC2626]/40 ring-1 ring-[#DC2626]/20"
                   : isCompleted
@@ -461,8 +475,8 @@ export function LiveMatchCarousel() {
                   : "border-[#E2E8F0] hover:border-slate-300"
               }`}
             >
-              {/* Card Top: Status Pill + Sport + Gender + Stage */}
-              <div>
+              {/* Card Top & Body */}
+              <div className="flex-1 flex flex-col">
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {/* Status Pill */}
@@ -593,7 +607,7 @@ export function LiveMatchCarousel() {
                   );
                 })()}
 
-                {/* Cricket Broadcast Strip (Stacked Batters + Right-Aligned Bowler + Win Prediction + Over Strip) */}
+                {/* Cricket Broadcast Strip (Stacked Batters + Right-Aligned Bowler + Over Strip) */}
                 {normalizeSportKey(match.sport_name) === "cricket" && (() => {
                   const cState = parseCricketState(
                     match.match_state,
@@ -606,9 +620,6 @@ export function LiveMatchCarousel() {
                   const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
                   const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
                   const overBalls = getCurrentOverEvents(activeInn);
-                  const winProb = isLive
-                    ? computeCricketWinProbability(cState, match.team_a_code, match.team_b_code)
-                    : null;
                   if (!isLive && !striker && !nonStriker && !bowler && overBalls.length === 0) {
                     return null;
                   }
@@ -657,37 +668,6 @@ export function LiveMatchCarousel() {
                         </div>
                       </div>
 
-                      {/* Google-Style Live Win Prediction */}
-                      {winProb && (
-                        <div className="pt-1 border-t border-blue-200/60 space-y-1">
-                          <div className="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-[#475569]">
-                            <span className="text-[#0F172A]">
-                              {match.team_a_code} {winProb.teamAProb}%
-                            </span>
-                            <span className="text-[#1E3A8A]">Win Prob</span>
-                            <span className="text-[#0F172A]">
-                              {match.team_b_code} {winProb.teamBProb}%
-                            </span>
-                          </div>
-                          <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden flex">
-                            <div
-                              className="h-full transition-all duration-300"
-                              style={{
-                                width: `${winProb.teamAProb}%`,
-                                backgroundColor: match.team_a_color || "#1E3A8A",
-                              }}
-                            />
-                            <div
-                              className="h-full transition-all duration-300"
-                              style={{
-                                width: `${winProb.teamBProb}%`,
-                                backgroundColor: match.team_b_color || "#DC2626",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      )}
-
                       {/* Current Over Ball Strip */}
                       {overBalls.length > 0 && (
                         <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-blue-200/60">
@@ -710,6 +690,40 @@ export function LiveMatchCarousel() {
                           ))}
                         </div>
                       )}
+                    </div>
+                  );
+                })()}
+
+                {/* Kabaddi Mini-Scorecard (Half Clock, Raid Timer, Mat Count & Raiding Side) */}
+                {normalizeSportKey(match.sport_name) === "kabaddi" && isLive && (() => {
+                  const kb = parseKabaddiState(match.match_state, match.team_a_score, match.team_b_score);
+                  const clock = getKabaddiLiveClock(kb, nowMs);
+                  const raidingCode = kb.raidingTeam === "A" ? match.team_a_code : match.team_b_code;
+                  return (
+                    <div className="mb-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-[#0F172A]">
+                          Half {kb.currentHalf} •{" "}
+                          <span className="font-mono text-[#1E3A8A]">{clock.halfClockDisplay}</span>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-extrabold ${
+                            clock.raidRemainingSeconds <= 5 && kb.raidTimerRunning
+                              ? "bg-red-600 text-white"
+                              : "bg-amber-100 text-amber-900 border border-amber-200"
+                          }`}
+                        >
+                          Raid: {clock.raidClockDisplay}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-semibold text-[#475569]">
+                        <span>
+                          Raiding: <strong className="text-[#0F172A]">{raidingCode}</strong>
+                        </span>
+                        <span className="font-mono">
+                          Mat: {match.team_a_code} {kb.teamAOnMat}/7 • {match.team_b_code} {kb.teamBOnMat}/7
+                        </span>
+                      </div>
                     </div>
                   );
                 })()}
@@ -761,7 +775,50 @@ export function LiveMatchCarousel() {
                   );
                 })()}
 
-                <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] text-[#475569] space-y-1">
+                {/* Universal Live Win Probability (All Sports) */}
+                {isLive && (() => {
+                  const winProb = computeUniversalWinProbability(
+                    match.sport_name,
+                    match.match_state,
+                    match.team_a_code,
+                    match.team_b_code,
+                    match.team_a_score,
+                    match.team_b_score,
+                    match.total_overs
+                  );
+                  if (!winProb) return null;
+                  return (
+                    <div className="mb-2.5 px-2.5 py-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
+                      <div className="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-[#475569]">
+                        <span className="text-[#0F172A]">
+                          {match.team_a_code} {winProb.teamAProb}%
+                        </span>
+                        <span className="text-[#1E3A8A]">WIN PROB</span>
+                        <span className="text-[#0F172A]">
+                          {match.team_b_code} {winProb.teamBProb}%
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden flex">
+                        <div
+                          className="h-full transition-all duration-300"
+                          style={{
+                            width: `${winProb.teamAProb}%`,
+                            backgroundColor: match.team_a_color || "#1E3A8A",
+                          }}
+                        />
+                        <div
+                          className="h-full transition-all duration-300"
+                          style={{
+                            width: `${winProb.teamBProb}%`,
+                            backgroundColor: match.team_b_color || "#DC2626",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="mt-auto p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] text-[#475569] space-y-1">
                   <div className="flex items-center gap-1.5 truncate">
                     <MapPin className="w-3.5 h-3.5 text-[#1E3A8A] shrink-0" />
                     <span className="truncate">{match.venue}</span>
