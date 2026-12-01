@@ -1,13 +1,24 @@
 "use client";
 
 import React from "react";
-import { RotateCcw, Flame, Zap, Activity } from "lucide-react";
+import { RotateCcw, Flame, Shield, Zap, ArrowLeftRight, Minus, Plus } from "lucide-react";
 import {
   KabaddiMatchState,
   applyKabaddiAction,
+  applyKabaddiEmptyRaid,
+  applyKabaddiRaid,
+  applyKabaddiTackle,
   setKabaddiHalf,
+  setKabaddiOnMat,
+  setKabaddiRaidingTeam,
   undoKabaddiAction,
 } from "@/lib/scoring/sportState";
+
+interface KabaddiPlayerOption {
+  id: string;
+  full_name: string;
+  roll_no?: string;
+}
 
 interface KabaddiScorerPanelProps {
   teamACode: string;
@@ -16,6 +27,8 @@ interface KabaddiScorerPanelProps {
   teamBCode: string;
   teamBName: string;
   teamBColor: string;
+  teamAPlayers?: KabaddiPlayerOption[];
+  teamBPlayers?: KabaddiPlayerOption[];
   matchStatus: "scheduled" | "live" | "completed";
   state: KabaddiMatchState;
   isLocked: boolean;
@@ -30,21 +43,65 @@ export function KabaddiScorerPanel({
   teamBCode,
   teamBName,
   teamBColor,
+  teamAPlayers = [],
+  teamBPlayers = [],
   matchStatus,
   state,
   isLocked,
   onChangeState,
   onChangeStatus,
 }: KabaddiScorerPanelProps) {
-  const handleAction = (team: "A" | "B", kind: "+1" | "+2" | "ALL_OUT" | "BONUS") => {
+  const raidingTeam = state.raidingTeam;
+  const defendingTeam: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const raidingCode = raidingTeam === "A" ? teamACode : teamBCode;
+  const defendingCode = defendingTeam === "A" ? teamACode : teamBCode;
+  const raidingColor = raidingTeam === "A" ? teamAColor : teamBColor;
+  const defendingColor = defendingTeam === "A" ? teamAColor : teamBColor;
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const raidingPlayers = raidingTeam === "A" ? teamAPlayers : teamBPlayers;
+
+  const bonusEligible = defendingOnMat >= 6;
+  const superTackleActive = defendingOnMat <= 3;
+
+  const handleRaid = (touchPoints: number, bonusApplied: boolean) => {
     if (isLocked) return;
-    const next = applyKabaddiAction(state, team, kind);
-    const code = team === "A" ? teamACode : teamBCode;
-    const ptsLabel =
-      kind === "ALL_OUT" ? "ALL-OUT (+2)" : kind === "BONUS" ? "BONUS (+1)" : `${kind} Pt`;
+    if (bonusApplied && !bonusEligible) return;
+    const next = applyKabaddiRaid(
+      state,
+      raidingTeam,
+      touchPoints,
+      bonusApplied,
+      state.activeRaiderName
+    );
+    const total = touchPoints + (bonusApplied && bonusEligible ? 1 : 0);
     onChangeState(
       next,
-      `Half ${next.currentHalf} • ${code} ${ptsLabel} (${next.teamAPoints} - ${next.teamBPoints})`
+      `Half ${next.currentHalf} • ${raidingCode} ${total >= 3 ? "SUPER RAID" : "Raid"} (+${total}) (${next.teamAPoints} - ${next.teamBPoints})`
+    );
+  };
+
+  const handleTackle = () => {
+    if (isLocked) return;
+    const next = applyKabaddiTackle(state, defendingTeam, state.activeRaiderName);
+    onChangeState(
+      next,
+      `Half ${next.currentHalf} • ${defendingCode} ${superTackleActive ? "SUPER TACKLE (+2)" : "Tackle (+1)"} (${next.teamAPoints} - ${next.teamBPoints})`
+    );
+  };
+
+  const handleEmptyRaid = () => {
+    if (isLocked) return;
+    const next = applyKabaddiEmptyRaid(state, raidingTeam, state.activeRaiderName);
+    onChangeState(next, `Half ${next.currentHalf} • ${raidingCode} Empty Raid`);
+  };
+
+  const handleManualAllOut = (team: "A" | "B") => {
+    if (isLocked) return;
+    const next = applyKabaddiAction(state, team, "ALL_OUT");
+    const code = team === "A" ? teamACode : teamBCode;
+    onChangeState(
+      next,
+      `Half ${next.currentHalf} • ${code} ALL-OUT (+2) (${next.teamAPoints} - ${next.teamBPoints})`
     );
   };
 
@@ -67,35 +124,26 @@ export function KabaddiScorerPanel({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Half Control, Match Status & Undo Bar */}
-      <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-5">
+      {/* Top Bar: Half, Match Status, Raiding Side, Undo */}
+      <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex p-1 bg-white border border-[#E2E8F0] rounded-lg">
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleHalfChange(1)}
-              className={`px-3 py-1.5 rounded-md text-xs font-extrabold transition-all ${
-                state.currentHalf === 1
-                  ? "bg-[#1E3A8A] text-white shadow-xs"
-                  : "text-[#475569] hover:text-[#0F172A]"
-              }`}
-            >
-              Half 1
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleHalfChange(2)}
-              className={`px-3 py-1.5 rounded-md text-xs font-extrabold transition-all ${
-                state.currentHalf === 2
-                  ? "bg-[#1E3A8A] text-white shadow-xs"
-                  : "text-[#475569] hover:text-[#0F172A]"
-              }`}
-            >
-              Half 2
-            </button>
+            {([1, 2] as const).map((h) => (
+              <button
+                key={h}
+                type="button"
+                disabled={isLocked}
+                onClick={() => handleHalfChange(h)}
+                className={`px-3 py-1.5 rounded-md text-xs font-extrabold transition-all ${
+                  state.currentHalf === h
+                    ? "bg-[#1E3A8A] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                Half {h}
+              </button>
+            ))}
           </div>
 
           <div className="inline-flex p-1 bg-white border border-[#E2E8F0] rounded-lg">
@@ -130,178 +178,310 @@ export function KabaddiScorerPanel({
           type="button"
           onClick={handleUndo}
           disabled={isLocked || state.history.length === 0}
-          className="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-900 border border-amber-300 text-xs font-extrabold flex items-center gap-1.5 transition-colors self-start sm:self-center shadow-2xs"
+          className="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-900 border border-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span>Undo Last Action ({state.history.length})</span>
+          <span>Undo ({state.history.length})</span>
         </button>
       </div>
 
-      {/* Team A & Team B Kabaddi Scorer Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Team A */}
-        <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span
-                className="w-4 h-4 rounded-full shrink-0 shadow-xs"
-                style={{ backgroundColor: teamAColor }}
-              />
-              <div className="min-w-0">
-                <h2 className="text-xl font-extrabold text-[#0F172A] truncate">{teamACode}</h2>
-                <div className="text-xs text-[#475569] truncate">{teamAName}</div>
+      {/* Team Score & On-Mat Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {([
+          {
+            side: "A" as const,
+            code: teamACode,
+            name: teamAName,
+            color: teamAColor,
+            pts: state.teamAPoints,
+            onMat: state.teamAOnMat,
+            allOuts: state.teamAAllOuts,
+            bonusPts: state.teamABonusPts,
+          },
+          {
+            side: "B" as const,
+            code: teamBCode,
+            name: teamBName,
+            color: teamBColor,
+            pts: state.teamBPoints,
+            onMat: state.teamBOnMat,
+            allOuts: state.teamBAllOuts,
+            bonusPts: state.teamBBonusPts,
+          },
+        ]).map((t) => {
+          const isRaiding = raidingTeam === t.side;
+          return (
+            <div
+              key={t.side}
+              className={`p-5 rounded-2xl border-2 transition-all space-y-3 ${
+                isRaiding
+                  ? "bg-blue-50/40 border-[#1E3A8A] shadow-xs"
+                  : "bg-[#F8FAFC] border-[#E2E8F0]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full shrink-0"
+                    style={{ backgroundColor: t.color }}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg font-extrabold text-[#0F172A]">
+                        {t.code}
+                      </span>
+                      {isRaiding ? (
+                        <span className="px-2 py-0.5 rounded-full bg-[#1E3A8A] text-white text-[10px] font-extrabold uppercase">
+                          Raiding
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold uppercase">
+                          Defending
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[#475569] truncate">{t.name}</div>
+                  </div>
+                </div>
+
+                <div className="text-4xl font-black font-mono tabular-nums text-[#0F172A]">
+                  {t.pts}
+                </div>
+              </div>
+
+              {/* On-Mat Counter + Manual Adjust + All-Out */}
+              <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#475569]">On Mat:</span>
+                  <button
+                    type="button"
+                    disabled={isLocked || t.onMat <= 1}
+                    onClick={() =>
+                      onChangeState(
+                        setKabaddiOnMat(state, t.side, t.onMat - 1),
+                        `${t.code} On Mat -> ${t.onMat - 1}`
+                      )
+                    }
+                    className="w-6 h-6 rounded bg-white border border-slate-300 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    aria-label={`Decrease ${t.code} players on mat`}
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <span className="font-mono font-extrabold text-[#0F172A] px-1">
+                    {t.onMat}/7
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isLocked || t.onMat >= 7}
+                    onClick={() =>
+                      onChangeState(
+                        setKabaddiOnMat(state, t.side, t.onMat + 1),
+                        `${t.code} On Mat -> ${t.onMat + 1}`
+                      )
+                    }
+                    className="w-6 h-6 rounded bg-white border border-slate-300 flex items-center justify-center text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    aria-label={`Increase ${t.code} players on mat`}
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {!isRaiding && (
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() =>
+                        onChangeState(
+                          setKabaddiRaidingTeam(state, t.side, null),
+                          `Switched raiding side to ${t.code}`
+                        )
+                      }
+                      className="px-2 py-1 rounded bg-white border border-[#E2E8F0] hover:border-[#1E3A8A] text-[11px] font-bold text-[#1E3A8A] inline-flex items-center gap-1"
+                    >
+                      <ArrowLeftRight className="w-3 h-3" />
+                      <span>Set Raiding</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() => handleManualAllOut(t.side)}
+                    className="px-2 py-1 rounded bg-red-50 hover:bg-red-100 border border-red-200 text-[11px] font-bold text-red-700 inline-flex items-center gap-1"
+                  >
+                    <Zap className="w-3 h-3" />
+                    <span>All-Out (+2)</span>
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="text-4xl font-extrabold font-mono tabular-nums text-[#0F172A] bg-white px-4 py-2 rounded-xl border border-[#E2E8F0] shadow-xs">
-              {state.teamAPoints}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 text-[11px] font-bold">
-            <span className="px-2.5 py-1 rounded-md bg-rose-50 text-rose-800 border border-rose-200">
-              All-Outs Inflicted: {state.teamAAllOuts}
-            </span>
-            <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-900 border border-amber-200">
-              Bonus Pts: {state.teamABonusPts}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("A", "+1")}
-              className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-base font-extrabold text-[#0F172A] shadow-xs active:scale-95 transition-all disabled:opacity-50"
-            >
-              +1 Point
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("A", "+2")}
-              className="h-14 rounded-xl bg-blue-50 border-2 border-blue-400 hover:bg-blue-100 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all disabled:opacity-50"
-            >
-              +2 Points
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("A", "ALL_OUT")}
-              className="h-13 rounded-xl bg-rose-50 border-2 border-rose-400 hover:bg-rose-100 text-sm font-extrabold text-rose-800 shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <Flame className="w-4 h-4" />
-              <span>All-Out (+2)</span>
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("A", "BONUS")}
-              className="h-13 rounded-xl bg-amber-50 border-2 border-amber-300 hover:bg-amber-100 text-sm font-extrabold text-amber-900 shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <Zap className="w-4 h-4" />
-              <span>Bonus (+1)</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Team B */}
-        <div className="p-6 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span
-                className="w-4 h-4 rounded-full shrink-0 shadow-xs"
-                style={{ backgroundColor: teamBColor }}
-              />
-              <div className="min-w-0">
-                <h2 className="text-xl font-extrabold text-[#0F172A] truncate">{teamBCode}</h2>
-                <div className="text-xs text-[#475569] truncate">{teamBName}</div>
-              </div>
-            </div>
-            <div className="text-4xl font-extrabold font-mono tabular-nums text-[#0F172A] bg-white px-4 py-2 rounded-xl border border-[#E2E8F0] shadow-xs">
-              {state.teamBPoints}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 text-[11px] font-bold">
-            <span className="px-2.5 py-1 rounded-md bg-rose-50 text-rose-800 border border-rose-200">
-              All-Outs Inflicted: {state.teamBAllOuts}
-            </span>
-            <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-900 border border-amber-200">
-              Bonus Pts: {state.teamBBonusPts}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("B", "+1")}
-              className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-base font-extrabold text-[#0F172A] shadow-xs active:scale-95 transition-all disabled:opacity-50"
-            >
-              +1 Point
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("B", "+2")}
-              className="h-14 rounded-xl bg-blue-50 border-2 border-blue-400 hover:bg-blue-100 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all disabled:opacity-50"
-            >
-              +2 Points
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("B", "ALL_OUT")}
-              className="h-13 rounded-xl bg-rose-50 border-2 border-rose-400 hover:bg-rose-100 text-sm font-extrabold text-rose-800 shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <Flame className="w-4 h-4" />
-              <span>All-Out (+2)</span>
-            </button>
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={() => handleAction("B", "BONUS")}
-              className="h-13 rounded-xl bg-amber-50 border-2 border-amber-300 hover:bg-amber-100 text-sm font-extrabold text-amber-900 shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <Zap className="w-4 h-4" />
-              <span>Bonus (+1)</span>
-            </button>
-          </div>
-        </div>
+          );
+        })}
       </div>
 
-      {/* Live Kabaddi Events Feed */}
-      <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2.5">
-        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
-          <Activity className="w-3.5 h-3.5 text-[#1E3A8A]" />
-          <span>Recent Scoring Events (Half {state.currentHalf})</span>
-        </div>
-        {state.events.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">No Kabaddi scoring events recorded yet.</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {state.events.slice(0, 10).map((ev) => (
-              <span
-                key={ev.id}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                  ev.kind === "ALL_OUT"
-                    ? "bg-rose-50 text-rose-800 border-rose-200"
-                    : ev.kind === "BONUS"
-                    ? "bg-amber-50 text-amber-900 border-amber-200"
-                    : ev.kind === "HALF"
-                    ? "bg-slate-200 text-slate-800 border-slate-300"
-                    : "bg-white text-[#0F172A] border-[#E2E8F0]"
-                }`}
-              >
-                <span className="text-[10px] font-mono text-slate-500">H{ev.half}</span>
-                {ev.kind !== "HALF" && (
-                  <span>{ev.team === "A" ? teamACode : teamBCode}:</span>
-                )}
-                <span>{ev.label}</span>
+      {/* Live PKL Raid & Tackle Keypad */}
+      <div className="p-5 rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className="w-3 h-3 rounded-full shrink-0"
+              style={{ backgroundColor: raidingColor }}
+            />
+            <span className="text-sm font-extrabold text-[#0F172A]">
+              {raidingCode} Raiding vs {defendingCode} ({defendingOnMat} On Mat)
+            </span>
+
+            {bonusEligible ? (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold uppercase">
+                Bonus Eligible (6–7 Def)
               </span>
-            ))}
+            ) : (
+              <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold uppercase">
+                Bonus Locked (&lt;6 Def)
+              </span>
+            )}
+
+            {superTackleActive && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold uppercase">
+                Super Tackle On (≤3 Def)
+              </span>
+            )}
           </div>
-        )}
+
+          {raidingPlayers.length > 0 && (
+            <select
+              value={state.activeRaiderName || ""}
+              disabled={isLocked}
+              onChange={(e) =>
+                onChangeState(
+                  setKabaddiRaidingTeam(state, raidingTeam, e.target.value || null),
+                  `Active raider: ${e.target.value || "Unselected"}`
+                )
+              }
+              className="h-8 px-2.5 rounded-lg bg-white border border-[#E2E8F0] text-xs font-semibold text-[#0F172A]"
+              aria-label="Select active raider"
+            >
+              <option value="">Active Raider (Optional)</option>
+              {raidingPlayers.map((p) => (
+                <option key={p.id} value={p.full_name}>
+                  {p.full_name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* Raiding Actions */}
+        <div className="space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            {raidingCode} Raid Points
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              disabled={isLocked || defendingOnMat < 1}
+              onClick={() => handleRaid(1, false)}
+              className="h-12 rounded-xl bg-white border-2 border-slate-300 hover:border-[#1E3A8A] text-[#0F172A] font-extrabold text-xs shadow-2xs disabled:opacity-45"
+            >
+              1 Touch (+1)
+            </button>
+            <button
+              type="button"
+              disabled={isLocked || defendingOnMat < 2}
+              onClick={() => handleRaid(2, false)}
+              className="h-12 rounded-xl bg-white border-2 border-slate-300 hover:border-[#1E3A8A] text-[#0F172A] font-extrabold text-xs shadow-2xs disabled:opacity-45"
+            >
+              2 Touch (+2)
+            </button>
+            <button
+              type="button"
+              disabled={isLocked || defendingOnMat < 3}
+              onClick={() => handleRaid(3, false)}
+              className="h-12 rounded-xl bg-purple-50 border-2 border-purple-300 hover:bg-purple-100 text-purple-900 font-extrabold text-xs shadow-2xs disabled:opacity-45 flex flex-col items-center justify-center"
+            >
+              <span>3 Touch (+3)</span>
+              <span className="text-[9px] uppercase tracking-wider text-purple-700 inline-flex items-center gap-0.5">
+                <Flame className="w-2.5 h-2.5" /> Super Raid
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={isLocked || defendingOnMat < 4}
+              onClick={() => handleRaid(4, false)}
+              className="h-12 rounded-xl bg-purple-50 border-2 border-purple-300 hover:bg-purple-100 text-purple-900 font-extrabold text-xs shadow-2xs disabled:opacity-45 flex flex-col items-center justify-center"
+            >
+              <span>4 Touch (+4)</span>
+              <span className="text-[9px] uppercase tracking-wider text-purple-700 inline-flex items-center gap-0.5">
+                <Flame className="w-2.5 h-2.5" /> Super Raid
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isLocked || !bonusEligible}
+              onClick={() => handleRaid(0, true)}
+              className="h-12 rounded-xl bg-emerald-50 border-2 border-emerald-300 hover:bg-emerald-100 text-emerald-900 font-extrabold text-xs shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Bonus Only (+1)
+            </button>
+            <button
+              type="button"
+              disabled={isLocked || !bonusEligible || defendingOnMat < 1}
+              onClick={() => handleRaid(1, true)}
+              className="h-12 rounded-xl bg-emerald-50 border-2 border-emerald-300 hover:bg-emerald-100 text-emerald-900 font-extrabold text-xs shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Bonus + 1 Touch (+2)
+            </button>
+            <button
+              type="button"
+              disabled={isLocked || !bonusEligible || defendingOnMat < 2}
+              onClick={() => handleRaid(2, true)}
+              className="h-12 rounded-xl bg-purple-50 border-2 border-purple-300 hover:bg-purple-100 text-purple-900 font-extrabold text-xs shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center"
+            >
+              <span>Bonus + 2 Touch (+3)</span>
+              <span className="text-[9px] uppercase tracking-wider text-purple-700 inline-flex items-center gap-0.5">
+                <Flame className="w-2.5 h-2.5" /> Super Raid
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={handleEmptyRaid}
+              className="h-12 rounded-xl bg-slate-100 border-2 border-slate-300 hover:bg-slate-200 text-slate-700 font-bold text-xs"
+            >
+              Empty Raid (Switch)
+            </button>
+          </div>
+        </div>
+
+        {/* Defending Tackle Action */}
+        <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#0F172A]">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: defendingColor }}
+            />
+            <span>{defendingCode} Defense:</span>
+          </div>
+
+          <button
+            type="button"
+            disabled={isLocked}
+            onClick={handleTackle}
+            className={`sm:w-72 h-12 rounded-xl border-2 font-extrabold text-xs shadow-xs inline-flex items-center justify-center gap-2 transition-all disabled:opacity-50 ${
+              superTackleActive
+                ? "bg-amber-100 border-amber-400 hover:bg-amber-200 text-amber-950"
+                : "bg-white border-slate-300 hover:border-[#1E3A8A] text-[#0F172A]"
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            <span>
+              {superTackleActive
+                ? `${defendingCode} SUPER TACKLE (+2)`
+                : `${defendingCode} Tackle (+1)`}
+            </span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -27,6 +27,7 @@ import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
 import { CricketScorerPanel } from "@/components/scorer/CricketScorerPanel";
 import { KabaddiScorerPanel } from "@/components/scorer/KabaddiScorerPanel";
 import { CricketScorecard } from "@/components/CricketScorecard";
+import { KabaddiScorecard } from "@/components/KabaddiScorecard";
 import {
   CricketMatchState,
   KabaddiMatchState,
@@ -1110,19 +1111,39 @@ export default function ScorerPage() {
               activeMatch.team_b_score
             );
             return (
-              <KabaddiScorerPanel
-                teamACode={activeMatch.team_a_code}
-                teamAName={activeMatch.team_a_name}
-                teamAColor={activeMatch.team_a_color}
-                teamBCode={activeMatch.team_b_code}
-                teamBName={activeMatch.team_b_name}
-                teamBColor={activeMatch.team_b_color}
-                matchStatus={activeMatch.status}
-                state={kabaddiState}
-                isLocked={activeMatch.is_locked && !isSuperAdmin}
-                onChangeState={handleKabaddiStateChange}
-                onChangeStatus={handleMatchStatusChange}
-              />
+              <div className="space-y-8">
+                <KabaddiScorerPanel
+                  teamACode={activeMatch.team_a_code}
+                  teamAName={activeMatch.team_a_name}
+                  teamAColor={activeMatch.team_a_color}
+                  teamBCode={activeMatch.team_b_code}
+                  teamBName={activeMatch.team_b_name}
+                  teamBColor={activeMatch.team_b_color}
+                  teamAPlayers={currentTeamAPlayers}
+                  teamBPlayers={currentTeamBPlayers}
+                  matchStatus={activeMatch.status}
+                  state={kabaddiState}
+                  isLocked={activeMatch.is_locked && !isSuperAdmin}
+                  onChangeState={handleKabaddiStateChange}
+                  onChangeStatus={handleMatchStatusChange}
+                />
+
+                <div className="pt-6 border-t border-slate-200 space-y-3">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+                    Live Public Kabaddi Scorecard Preview (Synced Real-Time)
+                  </div>
+                  <KabaddiScorecard
+                    status={activeMatch.status}
+                    teamACode={activeMatch.team_a_code}
+                    teamAName={activeMatch.team_a_name}
+                    teamAColor={activeMatch.team_a_color}
+                    teamBCode={activeMatch.team_b_code}
+                    teamBName={activeMatch.team_b_name}
+                    teamBColor={activeMatch.team_b_color}
+                    matchState={kabaddiState}
+                  />
+                </div>
+              </div>
             );
           }
 

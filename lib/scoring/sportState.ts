@@ -139,30 +139,68 @@ export interface KabaddiEvent {
   half: 1 | 2;
   label: string;
   points: number;
-  kind: "+1" | "+2" | "ALL_OUT" | "BONUS" | "HALF";
+  kind:
+    | "RAID"
+    | "SUPER_RAID"
+    | "TACKLE"
+    | "SUPER_TACKLE"
+    | "BONUS"
+    | "ALL_OUT"
+    | "EMPTY_RAID"
+    | "HALF"
+    | "+1"
+    | "+2";
+  raiderName?: string | null;
+  isSuperRaid?: boolean;
+  isSuperTackle?: boolean;
+  bonusIncluded?: boolean;
   timestamp: string;
 }
 
 export interface KabaddiSnapshot {
   currentHalf: 1 | 2;
+  raidingTeam: "A" | "B";
+  activeRaiderName: string | null;
   teamAPoints: number;
   teamBPoints: number;
+  teamAOnMat: number;
+  teamBOnMat: number;
   teamAAllOuts: number;
   teamBAllOuts: number;
   teamABonusPts: number;
   teamBBonusPts: number;
+  teamARaidPts: number;
+  teamBRaidPts: number;
+  teamATacklePts: number;
+  teamBTacklePts: number;
+  teamASuperRaids: number;
+  teamBSuperRaids: number;
+  teamASuperTackles: number;
+  teamBSuperTackles: number;
   events: KabaddiEvent[];
 }
 
 export interface KabaddiMatchState {
   sport: "kabaddi";
   currentHalf: 1 | 2;
+  raidingTeam: "A" | "B";
+  activeRaiderName: string | null;
   teamAPoints: number;
   teamBPoints: number;
+  teamAOnMat: number;
+  teamBOnMat: number;
   teamAAllOuts: number;
   teamBAllOuts: number;
   teamABonusPts: number;
   teamBBonusPts: number;
+  teamARaidPts: number;
+  teamBRaidPts: number;
+  teamATacklePts: number;
+  teamBTacklePts: number;
+  teamASuperRaids: number;
+  teamBSuperRaids: number;
+  teamASuperTackles: number;
+  teamBSuperTackles: number;
   events: KabaddiEvent[];
   history: KabaddiSnapshot[];
 }
@@ -1100,15 +1138,33 @@ export function createInitialKabaddiState(
   return {
     sport: "kabaddi",
     currentHalf: 1,
+    raidingTeam: "A",
+    activeRaiderName: null,
     teamAPoints,
     teamBPoints,
+    teamAOnMat: 7,
+    teamBOnMat: 7,
     teamAAllOuts: 0,
     teamBAllOuts: 0,
     teamABonusPts: 0,
     teamBBonusPts: 0,
+    teamARaidPts: 0,
+    teamBRaidPts: 0,
+    teamATacklePts: 0,
+    teamBTacklePts: 0,
+    teamASuperRaids: 0,
+    teamBSuperRaids: 0,
+    teamASuperTackles: 0,
+    teamBSuperTackles: 0,
     events: [],
     history: [],
   };
+}
+
+function clampOnMat(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 7;
+  return Math.max(1, Math.min(7, Math.round(n)));
 }
 
 export function parseKabaddiState(
@@ -1121,12 +1177,24 @@ export function parseKabaddiState(
     return {
       sport: "kabaddi",
       currentHalf: obj.currentHalf === 2 ? 2 : 1,
+      raidingTeam: obj.raidingTeam === "B" ? "B" : "A",
+      activeRaiderName: typeof obj.activeRaiderName === "string" ? obj.activeRaiderName : null,
       teamAPoints: Number(obj.teamAPoints) || 0,
       teamBPoints: Number(obj.teamBPoints) || 0,
+      teamAOnMat: obj.teamAOnMat !== undefined ? clampOnMat(obj.teamAOnMat) : 7,
+      teamBOnMat: obj.teamBOnMat !== undefined ? clampOnMat(obj.teamBOnMat) : 7,
       teamAAllOuts: Number(obj.teamAAllOuts) || 0,
       teamBAllOuts: Number(obj.teamBAllOuts) || 0,
       teamABonusPts: Number(obj.teamABonusPts) || 0,
       teamBBonusPts: Number(obj.teamBBonusPts) || 0,
+      teamARaidPts: Number(obj.teamARaidPts) || 0,
+      teamBRaidPts: Number(obj.teamBRaidPts) || 0,
+      teamATacklePts: Number(obj.teamATacklePts) || 0,
+      teamBTacklePts: Number(obj.teamBTacklePts) || 0,
+      teamASuperRaids: Number(obj.teamASuperRaids) || 0,
+      teamBSuperRaids: Number(obj.teamBSuperRaids) || 0,
+      teamASuperTackles: Number(obj.teamASuperTackles) || 0,
+      teamBSuperTackles: Number(obj.teamBSuperTackles) || 0,
       events: Array.isArray(obj.events) ? obj.events : [],
       history: Array.isArray(obj.history) ? obj.history : [],
     };
@@ -1139,15 +1207,225 @@ export function parseKabaddiState(
 function pushKabaddiSnapshot(state: KabaddiMatchState): KabaddiSnapshot[] {
   const snap: KabaddiSnapshot = {
     currentHalf: state.currentHalf,
+    raidingTeam: state.raidingTeam,
+    activeRaiderName: state.activeRaiderName,
     teamAPoints: state.teamAPoints,
     teamBPoints: state.teamBPoints,
+    teamAOnMat: state.teamAOnMat,
+    teamBOnMat: state.teamBOnMat,
     teamAAllOuts: state.teamAAllOuts,
     teamBAllOuts: state.teamBAllOuts,
     teamABonusPts: state.teamABonusPts,
     teamBBonusPts: state.teamBBonusPts,
+    teamARaidPts: state.teamARaidPts,
+    teamBRaidPts: state.teamBRaidPts,
+    teamATacklePts: state.teamATacklePts,
+    teamBTacklePts: state.teamBTacklePts,
+    teamASuperRaids: state.teamASuperRaids,
+    teamBSuperRaids: state.teamBSuperRaids,
+    teamASuperTackles: state.teamASuperTackles,
+    teamBSuperTackles: state.teamBSuperTackles,
     events: [...state.events],
   };
   return [...state.history, snap].slice(-MAX_HISTORY);
+}
+
+export function setKabaddiRaidingTeam(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B",
+  raiderName?: string | null
+): KabaddiMatchState {
+  return {
+    ...state,
+    raidingTeam,
+    activeRaiderName: raiderName !== undefined ? raiderName : null,
+  };
+}
+
+export function setKabaddiOnMat(
+  state: KabaddiMatchState,
+  team: "A" | "B",
+  count: number
+): KabaddiMatchState {
+  const clamped = clampOnMat(count);
+  return {
+    ...state,
+    teamAOnMat: team === "A" ? clamped : state.teamAOnMat,
+    teamBOnMat: team === "B" ? clamped : state.teamBOnMat,
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * PKL Raid Engine:
+ * - Bonus is eligible ONLY when defending team has 6 or 7 players on mat.
+ * - Super Raid is triggered whenever total raid points >= 3 (touches + bonus).
+ * - Automatically revives raiding team players, reduces defending mat count,
+ *   and triggers All-Out (+2 pts + full 7 revival) if defending mat count hits 0.
+ */
+export function applyKabaddiRaid(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B",
+  touchPoints: number,
+  bonusApplied: boolean,
+  raiderName?: string | null
+): KabaddiMatchState {
+  const defendingTeam: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const raidingOnMat = raidingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  const actualTouches = Math.max(0, Math.min(defendingOnMat, Math.round(touchPoints)));
+  const bonusEligible = defendingOnMat >= 6;
+  const actualBonus = bonusApplied && bonusEligible ? 1 : 0;
+  const raidPoints = actualTouches + actualBonus;
+
+  if (raidPoints === 0) {
+    return applyKabaddiEmptyRaid(state, raidingTeam, raiderName);
+  }
+
+  const isSuperRaid = raidPoints >= 3;
+  let nextDefendingOnMat = defendingOnMat - actualTouches;
+  let nextRaidingOnMat = Math.min(7, raidingOnMat + actualTouches);
+  let allOutTriggered = false;
+  let totalAwarded = raidPoints;
+
+  if (nextDefendingOnMat <= 0) {
+    allOutTriggered = true;
+    totalAwarded += 2;
+    nextDefendingOnMat = 7;
+  }
+
+  const parts: string[] = [];
+  if (actualTouches > 0) parts.push(`${actualTouches} Touch${actualTouches > 1 ? "es" : ""}`);
+  if (actualBonus > 0) parts.push("Bonus");
+  if (allOutTriggered) parts.push("ALL-OUT (+2)");
+
+  const prefix = isSuperRaid ? "SUPER RAID" : actualBonus > 0 && actualTouches === 0 ? "Bonus" : "Raid";
+  const label = `${prefix}: ${parts.join(" + ")} (+${totalAwarded})`;
+
+  const event: KabaddiEvent = {
+    id: `kb-raid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: raidingTeam,
+    half: state.currentHalf,
+    label,
+    points: totalAwarded,
+    kind: isSuperRaid ? "SUPER_RAID" : actualBonus > 0 && actualTouches === 0 ? "BONUS" : "RAID",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    isSuperRaid,
+    bonusIncluded: actualBonus > 0,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: defendingTeam,
+    activeRaiderName: null,
+    teamAPoints: raidingTeam === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
+    teamBPoints: raidingTeam === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
+    teamAOnMat: raidingTeam === "A" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamBOnMat: raidingTeam === "B" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamAAllOuts: raidingTeam === "A" && allOutTriggered ? state.teamAAllOuts + 1 : state.teamAAllOuts,
+    teamBAllOuts: raidingTeam === "B" && allOutTriggered ? state.teamBAllOuts + 1 : state.teamBAllOuts,
+    teamABonusPts: raidingTeam === "A" ? state.teamABonusPts + actualBonus : state.teamABonusPts,
+    teamBBonusPts: raidingTeam === "B" ? state.teamBBonusPts + actualBonus : state.teamBBonusPts,
+    teamARaidPts: raidingTeam === "A" ? state.teamARaidPts + raidPoints : state.teamARaidPts,
+    teamBRaidPts: raidingTeam === "B" ? state.teamBRaidPts + raidPoints : state.teamBRaidPts,
+    teamASuperRaids: raidingTeam === "A" && isSuperRaid ? state.teamASuperRaids + 1 : state.teamASuperRaids,
+    teamBSuperRaids: raidingTeam === "B" && isSuperRaid ? state.teamBSuperRaids + 1 : state.teamBSuperRaids,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * PKL Tackle Engine:
+ * - Super Tackle (2 pts) applies ONLY when defending team has <= 3 players on mat.
+ * - Regular Tackle (1 pt) applies when defending team has 4..7 players on mat.
+ * - Automatically revives 1 defender, reduces raiding mat count by 1,
+ *   and triggers All-Out (+2 pts + full 7 revival) if raiding mat count hits 0.
+ */
+export function applyKabaddiTackle(
+  state: KabaddiMatchState,
+  defendingTeam: "A" | "B",
+  raiderName?: string | null
+): KabaddiMatchState {
+  const raidingTeam: "A" | "B" = defendingTeam === "A" ? "B" : "A";
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const raidingOnMat = raidingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  const isSuperTackle = defendingOnMat <= 3;
+  const tacklePts = isSuperTackle ? 2 : 1;
+  const nextDefendingOnMat = Math.min(7, defendingOnMat + 1);
+  let nextRaidingOnMat = raidingOnMat - 1;
+  let allOutTriggered = false;
+  let totalAwarded = tacklePts;
+
+  if (nextRaidingOnMat <= 0) {
+    allOutTriggered = true;
+    totalAwarded += 2;
+    nextRaidingOnMat = 7;
+  }
+
+  const label = isSuperTackle
+    ? `SUPER TACKLE (+2)${allOutTriggered ? " + ALL-OUT (+2)" : ""}`
+    : `Tackle (+1)${allOutTriggered ? " + ALL-OUT (+2)" : ""}`;
+
+  const event: KabaddiEvent = {
+    id: `kb-tackle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: defendingTeam,
+    half: state.currentHalf,
+    label,
+    points: totalAwarded,
+    kind: isSuperTackle ? "SUPER_TACKLE" : "TACKLE",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    isSuperTackle,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: defendingTeam,
+    activeRaiderName: null,
+    teamAPoints: defendingTeam === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
+    teamBPoints: defendingTeam === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
+    teamAOnMat: defendingTeam === "A" ? nextDefendingOnMat : nextRaidingOnMat,
+    teamBOnMat: defendingTeam === "B" ? nextDefendingOnMat : nextRaidingOnMat,
+    teamAAllOuts: defendingTeam === "A" && allOutTriggered ? state.teamAAllOuts + 1 : state.teamAAllOuts,
+    teamBAllOuts: defendingTeam === "B" && allOutTriggered ? state.teamBAllOuts + 1 : state.teamBAllOuts,
+    teamATacklePts: defendingTeam === "A" ? state.teamATacklePts + tacklePts : state.teamATacklePts,
+    teamBTacklePts: defendingTeam === "B" ? state.teamBTacklePts + tacklePts : state.teamBTacklePts,
+    teamASuperTackles:
+      defendingTeam === "A" && isSuperTackle ? state.teamASuperTackles + 1 : state.teamASuperTackles,
+    teamBSuperTackles:
+      defendingTeam === "B" && isSuperTackle ? state.teamBSuperTackles + 1 : state.teamBSuperTackles,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+export function applyKabaddiEmptyRaid(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B" = state.raidingTeam,
+  raiderName?: string | null
+): KabaddiMatchState {
+  const nextRaiding: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const event: KabaddiEvent = {
+    id: `kb-empty-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: raidingTeam,
+    half: state.currentHalf,
+    label: "Empty Raid",
+    points: 0,
+    kind: "EMPTY_RAID",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    timestamp: new Date().toISOString(),
+  };
+  return {
+    ...state,
+    raidingTeam: nextRaiding,
+    activeRaiderName: null,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
 }
 
 export function applyKabaddiAction(
@@ -1155,15 +1433,16 @@ export function applyKabaddiAction(
   team: "A" | "B",
   kind: "+1" | "+2" | "ALL_OUT" | "BONUS"
 ): KabaddiMatchState {
-  const pts = kind === "+1" ? 1 : kind === "+2" ? 2 : kind === "ALL_OUT" ? 2 : 1;
+  if (kind === "BONUS") {
+    return applyKabaddiRaid(state, team, 0, true);
+  }
+  const pts = kind === "+1" ? 1 : 2;
   const label =
     kind === "+1"
-      ? "+1 Raid/Tackle Pt"
-      : kind === "+2"
-      ? "+2 Super Raid/Tackle"
+      ? "+1 Point"
       : kind === "ALL_OUT"
       ? "All-Out (+2)"
-      : "Bonus Point (+1)";
+      : "+2 Points";
 
   const event: KabaddiEvent = {
     id: `kb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1179,14 +1458,12 @@ export function applyKabaddiAction(
     ...state,
     teamAPoints: team === "A" ? state.teamAPoints + pts : state.teamAPoints,
     teamBPoints: team === "B" ? state.teamBPoints + pts : state.teamBPoints,
+    teamAOnMat: kind === "ALL_OUT" && team === "B" ? 7 : state.teamAOnMat,
+    teamBOnMat: kind === "ALL_OUT" && team === "A" ? 7 : state.teamBOnMat,
     teamAAllOuts:
       team === "A" && kind === "ALL_OUT" ? state.teamAAllOuts + 1 : state.teamAAllOuts,
     teamBAllOuts:
       team === "B" && kind === "ALL_OUT" ? state.teamBAllOuts + 1 : state.teamBAllOuts,
-    teamABonusPts:
-      team === "A" && kind === "BONUS" ? state.teamABonusPts + 1 : state.teamABonusPts,
-    teamBBonusPts:
-      team === "B" && kind === "BONUS" ? state.teamBBonusPts + 1 : state.teamBBonusPts,
     events: [event, ...state.events].slice(0, MAX_EVENTS),
     history: pushKabaddiSnapshot(state),
   };
