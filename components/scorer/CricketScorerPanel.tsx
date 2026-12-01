@@ -15,6 +15,7 @@ import {
   CricketMatchState,
   CricketBallKind,
   CricketDismissalType,
+  CricketBreakStatus,
   applyCricketBall,
   switchCricketInnings,
   swapCricketBattingOrder,
@@ -27,6 +28,7 @@ import {
   formatPlayerTagName,
   getCricketActiveInnings,
   setActiveCricketPlayers,
+  setCricketBreakStatus,
   addCricketRosterPlayer,
 } from "@/lib/scoring/sportState";
 import { CricketSquadManager } from "@/components/scorer/CricketSquadManager";
@@ -64,6 +66,7 @@ export function CricketScorerPanel({
   const [dismissedBatterId, setDismissedBatterId] = useState<string>("");
   const [fielderName, setFielderName] = useState<string>("");
   const [incomingBatterId, setIncomingBatterId] = useState<string>("");
+  const [runOutRuns, setRunOutRuns] = useState<number>(0);
 
   const activeInnings = getCricketActiveInnings(state);
   const battingSide = activeInnings.battingTeam;
@@ -90,6 +93,24 @@ export function CricketScorerPanel({
   const oversCompleted = formatOvers(clampedLegalBalls);
   const crr = computeCRR(activeInnings.runs, clampedLegalBalls);
   const isInningsOver = activeInnings.legalBalls >= maxBalls || activeInnings.wickets >= 10;
+  const needsNewBowler =
+    !isInningsOver &&
+    activeInnings.legalBalls > 0 &&
+    activeInnings.legalBalls % 6 === 0 &&
+    !activeInnings.currentBowlerId;
+  const needsNewBatter =
+    !isInningsOver &&
+    activeInnings.wickets > 0 &&
+    yetToBatBatters.length > 0 &&
+    (!activeInnings.strikerId || !activeInnings.nonStrikerId);
+  const vacatedSlotLabel = !activeInnings.strikerId
+    ? "Striker"
+    : !activeInnings.nonStrikerId
+    ? "Non-Striker"
+    : null;
+  const activeCreaseBatters = [activeStriker, activeNonStriker].filter(
+    (b): b is NonNullable<typeof b> => Boolean(b)
+  );
 
   const ballsRemaining = Math.max(0, maxBalls - clampedLegalBalls);
   const runsNeeded =
@@ -102,12 +123,13 @@ export function CricketScorerPanel({
       : null;
 
   const handleBall = (kind: CricketBallKind) => {
-    if (isLocked || isInningsOver) return;
+    if (isLocked || isInningsOver || needsNewBowler || needsNewBatter) return;
     if (kind === "W") {
       // Open detailed dismissal dialog so bowler wickets, fielder, and next batter are cleanly recorded
-      setDismissedBatterId(activeInnings.strikerId || "");
+      setDismissedBatterId(activeInnings.strikerId || activeInnings.nonStrikerId || "");
       setDismissalType("caught");
       setFielderName("");
+      setRunOutRuns(0);
       const firstWaiting = yetToBatBatters[0]?.id || "";
       setIncomingBatterId(firstWaiting);
       setShowWicketModal(true);
@@ -140,6 +162,7 @@ export function CricketScorerPanel({
       type: dismissalType,
       fielderName: fielderName.trim() || undefined,
       dismissedBatterId: dismissedBatterId || undefined,
+      completedRuns: dismissalType === "run out" ? runOutRuns : 0,
     });
     if (incomingBatterId) {
       const nextInn = getCricketActiveInnings(next);
@@ -315,6 +338,43 @@ export function CricketScorerPanel({
               aria-label="Custom total overs"
             />
           </div>
+
+          {/* Break Status Controls */}
+          <div className="flex items-center gap-1.5 bg-white border border-[#E2E8F0] rounded-lg px-2 py-1">
+            <span className="text-[11px] font-bold text-[#475569]">Break:</span>
+            {(
+              [
+                { key: "innings_break", label: "Innings Break" },
+                { key: "drinks_break", label: "Drinks Break" },
+              ] as const
+            ).map((brk) => {
+              const active = state.breakStatus === brk.key;
+              return (
+                <button
+                  key={brk.key}
+                  type="button"
+                  disabled={isLocked}
+                  onClick={() => {
+                    const nextStatus: CricketBreakStatus = active ? "none" : brk.key;
+                    const next = setCricketBreakStatus(state, nextStatus);
+                    onChangeState(
+                      next,
+                      nextStatus === "none"
+                        ? `${brk.label} ended • Play resumed`
+                        : `${brk.label} underway`
+                    );
+                  }}
+                  className={`px-2 py-0.5 rounded text-[11px] font-bold transition-colors ${
+                    active
+                      ? "bg-amber-500 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-amber-50 hover:text-amber-900"
+                  }`}
+                >
+                  {brk.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -458,8 +518,24 @@ export function CricketScorerPanel({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               {/* Striker Select */}
-              <div className="p-3 rounded-lg bg-blue-50/40 border border-blue-200 space-y-1.5">
-                <label className="block font-extrabold text-[#1E3A8A]">Striker *</label>
+              <div
+                className={`p-3 rounded-lg border space-y-1.5 ${
+                  needsNewBatter && !activeInnings.strikerId
+                    ? "bg-red-50 border-red-400 ring-1 ring-red-300"
+                    : "bg-blue-50/40 border-blue-200"
+                }`}
+              >
+                <label
+                  className={`block font-extrabold ${
+                    needsNewBatter && !activeInnings.strikerId
+                      ? "text-red-800"
+                      : "text-[#1E3A8A]"
+                  }`}
+                >
+                  {needsNewBatter && !activeInnings.strikerId
+                    ? "Select New Batsman (Striker *)"
+                    : "Striker *"}
+                </label>
                 <select
                   disabled={isLocked || isInningsOver}
                   value={activeInnings.strikerId || ""}
@@ -471,14 +547,19 @@ export function CricketScorerPanel({
                   }
                   className="w-full h-8 px-2 rounded bg-white border border-blue-300 font-bold"
                 >
-                  <option value="">-- Select Striker --</option>
-                  {availableBatters
-                    .filter((b) => b.id !== activeInnings.nonStrikerId)
-                    .map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {formatPlayerTagName(b.name, b.isCaptain, b.isWicketkeeper)} ({b.runs}*{b.balls > 0 ? ` in ${b.balls}b` : ""})
-                      </option>
-                    ))}
+                  <option value="">
+                    {needsNewBatter && !activeInnings.strikerId
+                      ? "-- Select New Batsman --"
+                      : "-- Select Striker --"}
+                  </option>
+                  {(needsNewBatter && !activeInnings.strikerId
+                    ? yetToBatBatters
+                    : availableBatters.filter((b) => b.id !== activeInnings.nonStrikerId)
+                  ).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {formatPlayerTagName(b.name, b.isCaptain, b.isWicketkeeper)} ({b.runs}*{b.balls > 0 ? ` in ${b.balls}b` : ""})
+                    </option>
+                  ))}
                 </select>
                 {activeStriker && (
                   <div className="font-mono text-[11px] text-[#0F172A]">
@@ -490,8 +571,24 @@ export function CricketScorerPanel({
               </div>
 
               {/* Non-Striker Select */}
-              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
-                <label className="block font-extrabold text-[#475569]">Non-Striker</label>
+              <div
+                className={`p-3 rounded-lg border space-y-1.5 ${
+                  needsNewBatter && !activeInnings.nonStrikerId
+                    ? "bg-red-50 border-red-400 ring-1 ring-red-300"
+                    : "bg-[#F8FAFC] border-[#E2E8F0]"
+                }`}
+              >
+                <label
+                  className={`block font-extrabold ${
+                    needsNewBatter && !activeInnings.nonStrikerId
+                      ? "text-red-800"
+                      : "text-[#475569]"
+                  }`}
+                >
+                  {needsNewBatter && !activeInnings.nonStrikerId
+                    ? "Select New Batsman (Non-Striker)"
+                    : "Non-Striker"}
+                </label>
                 <select
                   disabled={isLocked || isInningsOver}
                   value={activeInnings.nonStrikerId || ""}
@@ -503,14 +600,19 @@ export function CricketScorerPanel({
                   }
                   className="w-full h-8 px-2 rounded bg-white border border-[#E2E8F0] font-bold"
                 >
-                  <option value="">-- Select Non-Striker --</option>
-                  {availableBatters
-                    .filter((b) => b.id !== activeInnings.strikerId)
-                    .map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {formatPlayerTagName(b.name, b.isCaptain, b.isWicketkeeper)} ({b.runs}{b.balls > 0 ? ` in ${b.balls}b` : ""})
-                      </option>
-                    ))}
+                  <option value="">
+                    {needsNewBatter && !activeInnings.nonStrikerId
+                      ? "-- Select New Batsman --"
+                      : "-- Select Non-Striker --"}
+                  </option>
+                  {(needsNewBatter && !activeInnings.nonStrikerId
+                    ? yetToBatBatters
+                    : availableBatters.filter((b) => b.id !== activeInnings.strikerId)
+                  ).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {formatPlayerTagName(b.name, b.isCaptain, b.isWicketkeeper)} ({b.runs}{b.balls > 0 ? ` in ${b.balls}b` : ""})
+                    </option>
+                  ))}
                 </select>
                 {activeNonStriker && (
                   <div className="font-mono text-[11px] text-[#475569]">
@@ -522,9 +624,15 @@ export function CricketScorerPanel({
               </div>
 
               {/* Bowler Select + Quick Add */}
-              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
+              <div
+                className={`p-3 rounded-lg border space-y-1.5 ${
+                  needsNewBowler
+                    ? "bg-amber-50 border-amber-400 ring-1 ring-amber-300"
+                    : "bg-[#F8FAFC] border-[#E2E8F0]"
+                }`}
+              >
                 <label className="block font-extrabold text-[#0F172A]">
-                  Current Bowler ({bowlingCode})
+                  Current Bowler ({bowlingCode}) {needsNewBowler ? "• Change Required" : ""}
                 </label>
                 <select
                   disabled={isLocked || isInningsOver}
@@ -538,11 +646,19 @@ export function CricketScorerPanel({
                   className="w-full h-8 px-2 rounded bg-white border border-[#E2E8F0] font-bold"
                 >
                   <option value="">-- Select Bowler --</option>
-                  {bowlingRoster.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {formatPlayerTagName(p.name, p.isCaptain, p.isWicketkeeper)}
-                    </option>
-                  ))}
+                  {bowlingRoster.map((p) => {
+                    const isPrevOverBowler =
+                      activeInnings.legalBalls > 0 &&
+                      activeInnings.legalBalls % 6 === 0 &&
+                      activeInnings.lastCompletedOverBowlerId === p.id &&
+                      bowlingRoster.length > 1;
+                    return (
+                      <option key={p.id} value={p.id} disabled={isPrevOverBowler}>
+                        {formatPlayerTagName(p.name, p.isCaptain, p.isWicketkeeper)}
+                        {isPrevOverBowler ? " (Bowled prev over)" : ""}
+                      </option>
+                    );
+                  })}
                 </select>
                 {activeBowler ? (
                   <div className="font-mono text-[11px] text-[#0F172A]">
@@ -614,6 +730,25 @@ export function CricketScorerPanel({
               </div>
             )}
 
+            {needsNewBowler && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  Over complete! Select a new bowler above (same bowler cannot bowl consecutive overs) before the next delivery.
+                </span>
+              </div>
+            )}
+
+            {needsNewBatter && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-300 text-xs font-bold text-red-900 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                <span>
+                  Wicket fallen! Select the new {vacatedSlotLabel || "batter"} in the{" "}
+                  <strong>Select New Batsman</strong> slot above before bowling the next delivery.
+                </span>
+              </div>
+            )}
+
             {/* Legal Scoring Runs Row */}
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
@@ -624,7 +759,7 @@ export function CricketScorerPanel({
                   <button
                     key={runBtn}
                     type="button"
-                    disabled={isLocked || isInningsOver}
+                    disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                     onClick={() => handleBall(runBtn)}
                     className={`h-14 rounded-xl border-2 font-extrabold text-lg shadow-xs active:scale-95 transition-all disabled:opacity-50 ${
                       runBtn === "4"
@@ -670,7 +805,7 @@ export function CricketScorerPanel({
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
                 <button
                   type="button"
-                  disabled={isLocked || isInningsOver}
+                  disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                   onClick={() => handleBall("WD")}
                   className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 hover:bg-amber-100 text-amber-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -679,7 +814,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked || isInningsOver}
+                  disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                   onClick={() => handleBall("NB")}
                   className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 hover:bg-amber-100 text-amber-900 font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -688,7 +823,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked || isInningsOver}
+                  disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                   onClick={() => handleBall("B")}
                   className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-[#0F172A] font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -697,7 +832,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked || isInningsOver}
+                  disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                   onClick={() => handleBall("LB")}
                   className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-[#0F172A] font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -706,7 +841,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked || isInningsOver}
+                  disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                   onClick={() => handleBall("P")}
                   className="h-14 rounded-xl bg-white border-2 border-slate-300 hover:border-slate-500 text-[#0F172A] font-extrabold text-sm shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -715,7 +850,7 @@ export function CricketScorerPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={isLocked || isInningsOver}
+                  disabled={isLocked || isInningsOver || needsNewBowler || needsNewBatter}
                   onClick={() => handleBall("W")}
                   className="h-14 rounded-xl bg-red-50 border-2 border-red-400 hover:bg-red-100 text-red-800 font-extrabold text-base shadow-xs active:scale-95 transition-all disabled:opacity-50"
                 >
@@ -794,21 +929,56 @@ export function CricketScorerPanel({
                 </select>
               </div>
 
-              {availableBatters.length > 0 && (
+              {activeCreaseBatters.length > 0 && (
                 <div>
-                  <label className="block font-bold text-[#0F172A] mb-1">Dismissed Batter:</label>
+                  <label className="block font-bold text-[#0F172A] mb-1">
+                    Dismissed Batter (Crease Only):
+                  </label>
                   <select
                     value={dismissedBatterId}
                     onChange={(e) => setDismissedBatterId(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-bold"
                   >
-                    <option value="">Active Striker</option>
-                    {availableBatters.map((b) => (
+                    {activeCreaseBatters.map((b) => (
                       <option key={b.id} value={b.id}>
+                        {b.id === activeInnings.strikerId ? "Striker: " : "Non-Striker: "}
                         {formatPlayerTagName(b.name, b.isCaptain, b.isWicketkeeper)} ({b.runs} runs)
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {dismissalType === "run out" && (
+                <div>
+                  <label className="block font-bold text-[#0F172A] mb-1">
+                    Runs Completed Before Run Out:
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {[0, 1, 2, 3].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRunOutRuns(r)}
+                        className={`px-3 py-1.5 rounded-lg font-mono font-bold text-xs border transition-colors ${
+                          runOutRuns === r
+                            ? "bg-[#1E3A8A] text-white border-[#1E3A8A]"
+                            : "bg-[#F8FAFC] text-slate-700 border-[#E2E8F0]"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={runOutRuns}
+                      onChange={(e) => setRunOutRuns(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-16 h-8 px-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-mono font-bold text-center"
+                      aria-label="Custom run out runs"
+                    />
+                  </div>
                 </div>
               )}
 

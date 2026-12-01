@@ -99,6 +99,11 @@ export function CricketScorecard({
             <span>
               Innings {cState.currentInnings} of 2 • {cState.totalOvers} Overs Match
             </span>
+            {cState.breakStatus && cState.breakStatus !== "none" && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold uppercase tracking-wider">
+                {cState.breakStatus === "innings_break" ? "Innings Break" : "Drinks Break"}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-bold text-[#0F172A]">
             <span>CRR: {computeCRR(activeInn.runs, activeInn.legalBalls)}</span>
@@ -304,11 +309,50 @@ export function CricketScorecard({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {battedOrBatting.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-400">
-                    Batting card will populate once batters take guard at the crease.
-                  </td>
-                </tr>
+                (() => {
+                  const fallbackRoster =
+                    displayedInn.battingTeam === "A" ? cState.teamARoster : cState.teamBRoster;
+                  const preStartPlayers = yetToBat.length > 0 ? yetToBat : fallbackRoster;
+                  if (preStartPlayers.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-slate-400">
+                          Batting card will populate once batters take guard at the crease.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return preStartPlayers.map((p) => (
+                    <tr key={p.id} className="hover:bg-slate-50/60">
+                      <td className="py-2.5 px-4">
+                        <div className="font-bold text-[#0F172A]">
+                          {formatPlayerTagName(p.name, p.isCaptain, p.isWicketkeeper)}
+                        </div>
+                        <div className="text-[11px] text-slate-400 sm:hidden mt-0.5">
+                          yet to bat
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-[11px] text-slate-400 hidden sm:table-cell">
+                        yet to bat
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-400">
+                        —
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-400">
+                        —
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-400">
+                        —
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-400">
+                        —
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-400">
+                        —
+                      </td>
+                    </tr>
+                  ));
+                })()
               ) : (
                 battedOrBatting.map((batter) => {
                   const isStriker = batter.id === displayedInn.strikerId && batter.status === "batting";

@@ -22,6 +22,7 @@ import {
   normalizeSportKey,
   parseCricketState,
   parseFootballState,
+  computeCricketWinProbability,
   formatOvers,
   getCricketActiveInnings,
   getCurrentOverEvents,
@@ -560,7 +561,7 @@ export function LiveMatchCarousel() {
                   </div>
                 </div>
 
-                {/* Cricket Broadcast Strip (Active Batters, Striker Indicator, Bowler & Over Strip) */}
+                {/* Cricket Broadcast Strip (Stacked Batters + Right-Aligned Bowler + Win Prediction + Over Strip) */}
                 {normalizeSportKey(match.sport_name) === "cricket" && (() => {
                   const cState = parseCricketState(
                     match.match_state,
@@ -573,6 +574,9 @@ export function LiveMatchCarousel() {
                   const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
                   const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
                   const overBalls = getCurrentOverEvents(activeInn);
+                  const winProb = isLive
+                    ? computeCricketWinProbability(cState, match.team_a_code, match.team_b_code)
+                    : null;
                   if (!isLive && !striker && !nonStriker && !bowler && overBalls.length === 0) {
                     return null;
                   }
@@ -587,30 +591,74 @@ export function LiveMatchCarousel() {
                     : "—";
 
                   return (
-                    <div className="mb-2.5 p-2.5 rounded-lg bg-blue-50/60 border border-blue-200/80 text-[11px] space-y-1.5">
-                      {/* Active Batters Broadcast Strip */}
-                      <div className="grid grid-cols-2 gap-2 items-center">
-                        <div className="flex items-center gap-1 min-w-0 font-bold text-[#0F172A]">
-                          <span className="px-1 py-0.5 rounded bg-[#1E3A8A] text-white text-[9px] font-extrabold uppercase tracking-wider shrink-0">
-                            Bat*
-                          </span>
-                          <span className="truncate font-mono text-[11px]">{strikerLabel}</span>
+                    <div className="mb-2.5 p-2.5 rounded-lg bg-blue-50/60 border border-blue-200/80 text-[11px] space-y-2">
+                      {cState.breakStatus && cState.breakStatus !== "none" && (
+                        <div className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-extrabold uppercase tracking-wider">
+                          {cState.breakStatus === "innings_break" ? "Innings Break" : "Drinks Break"}
                         </div>
-                        <div className="flex items-center justify-end gap-1 min-w-0 font-semibold text-[#475569]">
-                          <span className="truncate font-mono text-[11px] text-right">
-                            {nonStrikerLabel}
-                          </span>
+                      )}
+
+                      {/* Stacked Batters (Left) & Active Bowler (Right) */}
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1 min-w-0 font-bold text-[#0F172A]">
+                            <span className="px-1 py-0.5 rounded bg-[#1E3A8A] text-white text-[8px] font-extrabold uppercase tracking-wider shrink-0">
+                              Bat*
+                            </span>
+                            <span className="truncate font-mono text-[11px]">{strikerLabel}</span>
+                          </div>
+                          <div className="flex items-center gap-1 min-w-0 font-semibold text-[#475569]">
+                            <span className="px-1 py-0.5 rounded bg-slate-200 text-slate-600 text-[8px] font-bold uppercase tracking-wider shrink-0">
+                              Bat
+                            </span>
+                            <span className="truncate font-mono text-[11px]">{nonStrikerLabel}</span>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 max-w-[46%]">
+                          <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
+                            Bowler
+                          </div>
+                          <div className="truncate font-mono text-[10px] font-bold text-[#1E3A8A]">
+                            {bowlerLabel}
+                          </div>
                         </div>
                       </div>
 
-                      {/* Active Bowler */}
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-[#1E3A8A] border-t border-blue-200/60 pt-1">
-                        <span className="truncate font-semibold">Bowl: {bowlerLabel}</span>
-                      </div>
+                      {/* Google-Style Live Win Prediction */}
+                      {winProb && (
+                        <div className="pt-1 border-t border-blue-200/60 space-y-1">
+                          <div className="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-[#475569]">
+                            <span className="text-[#0F172A]">
+                              {match.team_a_code} {winProb.teamAProb}%
+                            </span>
+                            <span className="text-[#1E3A8A]">Win Prob</span>
+                            <span className="text-[#0F172A]">
+                              {match.team_b_code} {winProb.teamBProb}%
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden flex">
+                            <div
+                              className="h-full transition-all duration-300"
+                              style={{
+                                width: `${winProb.teamAProb}%`,
+                                backgroundColor: match.team_a_color || "#1E3A8A",
+                              }}
+                            />
+                            <div
+                              className="h-full transition-all duration-300"
+                              style={{
+                                width: `${winProb.teamBProb}%`,
+                                backgroundColor: match.team_b_color || "#DC2626",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       {/* Current Over Ball Strip */}
                       {overBalls.length > 0 && (
-                        <div className="flex items-center gap-1 flex-wrap pt-0.5 border-t border-blue-200/60">
+                        <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-blue-200/60">
                           <span className="text-[10px] font-bold text-slate-500">Ov:</span>
                           {overBalls.map((ev) => (
                             <span
@@ -687,7 +735,14 @@ export function LiveMatchCarousel() {
                     </div>
                   ) : (
                     <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium pt-0.5">
-                      <span>{match.scheduled_time}</span>
+                      {isLive ? (
+                        <span className="inline-flex items-center gap-1 text-[#DC2626] font-extrabold uppercase tracking-wider">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#DC2626] animate-pulse" />
+                          LIVE
+                        </span>
+                      ) : (
+                        <span>{match.scheduled_time}</span>
+                      )}
                       {match.current_detail && (
                         <span className="text-[#1E3A8A] font-semibold truncate max-w-[165px]">
                           {match.current_detail}
