@@ -2724,9 +2724,14 @@ export function getMatchSummaryDetail(
     if (status === "scheduled" && kState.teamAPoints === 0 && kState.teamBPoints === 0) {
       return "Half 1 Ready";
     }
-    const lastEv = kState.events[0]?.label;
+    const rawLast = kState.events[0]?.label || "";
+    const cleanedLast = rawLast
+      .replace(/\s*\+\s*ALL-OUT\s*\(\+2\)/gi, "")
+      .replace(/^ALL-OUT\s*\(\+2\)$/i, "")
+      .replace(/^All-Out\s*\(\+2\)$/i, "")
+      .trim();
     return `Half ${kState.currentHalf} • Mat ${kState.teamAOnMat}-${kState.teamBOnMat}${
-      lastEv ? ` • ${lastEv}` : ""
+      cleanedLast ? ` • ${cleanedLast}` : ""
     }`;
   }
   if (sportKey === "football") {

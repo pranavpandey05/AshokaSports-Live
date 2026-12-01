@@ -840,11 +840,22 @@ export function LiveMatchCarousel() {
                       ) : (
                         <span>{match.scheduled_time}</span>
                       )}
-                      {match.current_detail && (
-                        <span className="text-[#1E3A8A] font-semibold truncate max-w-[165px]">
-                          {match.current_detail}
-                        </span>
-                      )}
+                      {(() => {
+                        if (normalizeSportKey(match.sport_name) === "kabaddi" && isLive) {
+                          const kb = parseKabaddiState(match.match_state, match.team_a_score, match.team_b_score);
+                          const raidingCode = kb.raidingTeam === "A" ? match.team_a_code : match.team_b_code;
+                          return (
+                            <span className="text-[#1E3A8A] font-semibold truncate max-w-[185px]">
+                              Half {kb.currentHalf} • Mat {kb.teamAOnMat}-{kb.teamBOnMat} • Raid: {raidingCode}
+                            </span>
+                          );
+                        }
+                        return match.current_detail ? (
+                          <span className="text-[#1E3A8A] font-semibold truncate max-w-[165px]">
+                            {match.current_detail}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                   )}
                 </div>
