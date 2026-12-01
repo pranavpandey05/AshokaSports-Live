@@ -271,6 +271,26 @@ export function KabaddiScorecard({
                           All-Out
                         </span>
                       )}
+                      {ev.kind === "TECHNICAL_POINT" && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-700 text-white text-[9px] font-extrabold uppercase">
+                          Technical Pt
+                        </span>
+                      )}
+                      {ev.kind === "SELF_OUT" && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase">
+                          Self-Out
+                        </span>
+                      )}
+                      {ev.kind === "LINE_OUT" && (
+                        <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-extrabold uppercase">
+                          Line-Out
+                        </span>
+                      )}
+                      {(ev.kind === "BONUS_TACKLE" || ev.kind === "BOTH_OUT") && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold uppercase">
+                          Split Pt
+                        </span>
+                      )}
                     </div>
                   </div>
                 );

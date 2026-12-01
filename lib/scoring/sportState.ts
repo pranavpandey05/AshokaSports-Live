@@ -147,6 +147,11 @@ export interface KabaddiEvent {
     | "BONUS"
     | "ALL_OUT"
     | "EMPTY_RAID"
+    | "TECHNICAL_POINT"
+    | "SELF_OUT"
+    | "LINE_OUT"
+    | "BONUS_TACKLE"
+    | "BOTH_OUT"
     | "HALF"
     | "+1"
     | "+2";
@@ -1423,6 +1428,311 @@ export function applyKabaddiEmptyRaid(
     ...state,
     raidingTeam: nextRaiding,
     activeRaiderName: null,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * Technical Point (+1): awarded to either team without changing mat counts or raiding side.
+ */
+export function applyKabaddiTechnicalPoint(
+  state: KabaddiMatchState,
+  team: "A" | "B"
+): KabaddiMatchState {
+  const event: KabaddiEvent = {
+    id: `kb-tech-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team,
+    half: state.currentHalf,
+    label: "Technical Point (+1)",
+    points: 1,
+    kind: "TECHNICAL_POINT",
+    timestamp: new Date().toISOString(),
+  };
+  return {
+    ...state,
+    teamAPoints: team === "A" ? state.teamAPoints + 1 : state.teamAPoints,
+    teamBPoints: team === "B" ? state.teamBPoints + 1 : state.teamBPoints,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * Raider Self-Out: active raider steps out on their own.
+ * - Raiding team's onMat decrements by 1; defending team revives 1 and gets +1 pt.
+ * - Triggers automatic All-Out (+2) if raiding team's onMat drops to 0.
+ */
+export function applyKabaddiSelfOut(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B" = state.raidingTeam,
+  raiderName?: string | null
+): KabaddiMatchState {
+  const defendingTeam: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const raidingOnMat = raidingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  let nextRaidingOnMat = raidingOnMat - 1;
+  const nextDefendingOnMat = Math.min(7, defendingOnMat + 1);
+  let allOutTriggered = false;
+  let totalDefAwarded = 1;
+
+  if (nextRaidingOnMat <= 0) {
+    allOutTriggered = true;
+    totalDefAwarded += 2;
+    nextRaidingOnMat = 7;
+  }
+
+  const event: KabaddiEvent = {
+    id: `kb-selfout-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: defendingTeam,
+    half: state.currentHalf,
+    label: `Raider Self-Out (+1)${allOutTriggered ? " + ALL-OUT (+2)" : ""}`,
+    points: totalDefAwarded,
+    kind: "SELF_OUT",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: defendingTeam,
+    activeRaiderName: null,
+    teamAPoints: defendingTeam === "A" ? state.teamAPoints + totalDefAwarded : state.teamAPoints,
+    teamBPoints: defendingTeam === "B" ? state.teamBPoints + totalDefAwarded : state.teamBPoints,
+    teamAOnMat: defendingTeam === "A" ? nextDefendingOnMat : nextRaidingOnMat,
+    teamBOnMat: defendingTeam === "B" ? nextDefendingOnMat : nextRaidingOnMat,
+    teamAAllOuts: defendingTeam === "A" && allOutTriggered ? state.teamAAllOuts + 1 : state.teamAAllOuts,
+    teamBAllOuts: defendingTeam === "B" && allOutTriggered ? state.teamBAllOuts + 1 : state.teamBAllOuts,
+    teamATacklePts: defendingTeam === "A" ? state.teamATacklePts + 1 : state.teamATacklePts,
+    teamBTacklePts: defendingTeam === "B" ? state.teamBTacklePts + 1 : state.teamBTacklePts,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * Defender Line-Out: defender(s) step out of bounds during a raid.
+ * - Awards +1 raid point per defender out (plus optional touches/bonus).
+ * - Triggers Super Raid if raidPoints >= 3, and automatic All-Out (+2) if defending onMat hits 0.
+ */
+export function applyKabaddiDefenderLineOut(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B" = state.raidingTeam,
+  extraTouches: number = 0,
+  bonusApplied: boolean = false,
+  raiderName?: string | null
+): KabaddiMatchState {
+  const defendingTeam: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const raidingOnMat = raidingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  const actualOuts = Math.max(1, Math.min(defendingOnMat, 1 + Math.max(0, Math.round(extraTouches))));
+  const actualBonus = bonusApplied && defendingOnMat >= 6 ? 1 : 0;
+  const raidPoints = actualOuts + actualBonus;
+  const isSuperRaid = raidPoints >= 3;
+
+  let nextDefendingOnMat = defendingOnMat - actualOuts;
+  const nextRaidingOnMat = Math.min(7, raidingOnMat + actualOuts);
+  let allOutTriggered = false;
+  let totalAwarded = raidPoints;
+
+  if (nextDefendingOnMat <= 0) {
+    allOutTriggered = true;
+    totalAwarded += 2;
+    nextDefendingOnMat = 7;
+  }
+
+  const label = `${isSuperRaid ? "SUPER RAID • " : ""}Defender Line-Out (+${raidPoints})${
+    allOutTriggered ? " + ALL-OUT (+2)" : ""
+  }`;
+
+  const event: KabaddiEvent = {
+    id: `kb-lineout-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: raidingTeam,
+    half: state.currentHalf,
+    label,
+    points: totalAwarded,
+    kind: isSuperRaid ? "SUPER_RAID" : "LINE_OUT",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    isSuperRaid,
+    bonusIncluded: actualBonus > 0,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: defendingTeam,
+    activeRaiderName: null,
+    teamAPoints: raidingTeam === "A" ? state.teamAPoints + totalAwarded : state.teamAPoints,
+    teamBPoints: raidingTeam === "B" ? state.teamBPoints + totalAwarded : state.teamBPoints,
+    teamAOnMat: raidingTeam === "A" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamBOnMat: raidingTeam === "B" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamAAllOuts: raidingTeam === "A" && allOutTriggered ? state.teamAAllOuts + 1 : state.teamAAllOuts,
+    teamBAllOuts: raidingTeam === "B" && allOutTriggered ? state.teamBAllOuts + 1 : state.teamBAllOuts,
+    teamABonusPts: raidingTeam === "A" ? state.teamABonusPts + actualBonus : state.teamABonusPts,
+    teamBBonusPts: raidingTeam === "B" ? state.teamBBonusPts + actualBonus : state.teamBBonusPts,
+    teamARaidPts: raidingTeam === "A" ? state.teamARaidPts + raidPoints : state.teamARaidPts,
+    teamBRaidPts: raidingTeam === "B" ? state.teamBRaidPts + raidPoints : state.teamBRaidPts,
+    teamASuperRaids: raidingTeam === "A" && isSuperRaid ? state.teamASuperRaids + 1 : state.teamASuperRaids,
+    teamBSuperRaids: raidingTeam === "B" && isSuperRaid ? state.teamBSuperRaids + 1 : state.teamBSuperRaids,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * Combined Bonus + Tackle (Same Raid):
+ * - Awards Bonus (+1) to raiding team (requires defendingOnMat >= 6).
+ * - Awards Tackle (+1, or +2 Super Tackle if defendingOnMat <= 3) to defending team.
+ * - Decrements raiding team's onMat by 1 (and triggers All-Out +2 if it hits 0).
+ */
+export function applyKabaddiBonusAndTackle(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B" = state.raidingTeam,
+  raiderName?: string | null
+): KabaddiMatchState {
+  const defendingTeam: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const raidingOnMat = raidingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  const bonusPts = defendingOnMat >= 6 ? 1 : 0;
+  const isSuperTackle = defendingOnMat <= 3;
+  const tacklePts = isSuperTackle ? 2 : 1;
+
+  let nextRaidingOnMat = raidingOnMat - 1;
+  const nextDefendingOnMat = Math.min(7, defendingOnMat + 1);
+  let allOutTriggered = false;
+  let totalDefAwarded = tacklePts;
+
+  if (nextRaidingOnMat <= 0) {
+    allOutTriggered = true;
+    totalDefAwarded += 2;
+    nextRaidingOnMat = 7;
+  }
+
+  const label = `${bonusPts > 0 ? "Bonus (+1) + " : ""}${
+    isSuperTackle ? "Super Tackle (+2)" : "Tackle (+1)"
+  }${allOutTriggered ? " + ALL-OUT (+2)" : ""}`;
+
+  const event: KabaddiEvent = {
+    id: `kb-bt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: defendingTeam,
+    half: state.currentHalf,
+    label,
+    points: bonusPts + totalDefAwarded,
+    kind: "BONUS_TACKLE",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    isSuperTackle,
+    bonusIncluded: bonusPts > 0,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: defendingTeam,
+    activeRaiderName: null,
+    teamAPoints:
+      state.teamAPoints +
+      (raidingTeam === "A" ? bonusPts : totalDefAwarded),
+    teamBPoints:
+      state.teamBPoints +
+      (raidingTeam === "B" ? bonusPts : totalDefAwarded),
+    teamAOnMat: raidingTeam === "A" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamBOnMat: raidingTeam === "B" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamAAllOuts: defendingTeam === "A" && allOutTriggered ? state.teamAAllOuts + 1 : state.teamAAllOuts,
+    teamBAllOuts: defendingTeam === "B" && allOutTriggered ? state.teamBAllOuts + 1 : state.teamBAllOuts,
+    teamABonusPts: raidingTeam === "A" ? state.teamABonusPts + bonusPts : state.teamABonusPts,
+    teamBBonusPts: raidingTeam === "B" ? state.teamBBonusPts + bonusPts : state.teamBBonusPts,
+    teamARaidPts: raidingTeam === "A" ? state.teamARaidPts + bonusPts : state.teamARaidPts,
+    teamBRaidPts: raidingTeam === "B" ? state.teamBRaidPts + bonusPts : state.teamBRaidPts,
+    teamATacklePts: defendingTeam === "A" ? state.teamATacklePts + tacklePts : state.teamATacklePts,
+    teamBTacklePts: defendingTeam === "B" ? state.teamBTacklePts + tacklePts : state.teamBTacklePts,
+    teamASuperTackles:
+      defendingTeam === "A" && isSuperTackle ? state.teamASuperTackles + 1 : state.teamASuperTackles,
+    teamBSuperTackles:
+      defendingTeam === "B" && isSuperTackle ? state.teamBSuperTackles + 1 : state.teamBSuperTackles,
+    events: [event, ...state.events].slice(0, MAX_EVENTS),
+    history: pushKabaddiSnapshot(state),
+  };
+}
+
+/**
+ * Raider & Defender Both Out:
+ * - Decrements both raiding team's onMat by 1 and defending team's onMat by 1.
+ * - Awards +1 raid pt to raiding team and +1 tackle pt (or +2 Super Tackle if <=3) to defending team.
+ * - Triggers automatic All-Out (+2) if either team's onMat drops to 0.
+ */
+export function applyKabaddiBothOut(
+  state: KabaddiMatchState,
+  raidingTeam: "A" | "B" = state.raidingTeam,
+  raiderName?: string | null
+): KabaddiMatchState {
+  const defendingTeam: "A" | "B" = raidingTeam === "A" ? "B" : "A";
+  const raidingOnMat = raidingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+  const defendingOnMat = defendingTeam === "A" ? state.teamAOnMat : state.teamBOnMat;
+
+  const isSuperTackle = defendingOnMat <= 3;
+  const defPts = isSuperTackle ? 2 : 1;
+  const raidPts = 1;
+
+  let nextRaidingOnMat = raidingOnMat - 1;
+  let nextDefendingOnMat = defendingOnMat - 1;
+  let raidingAllOut = false;
+  let defendingAllOut = false;
+
+  if (nextRaidingOnMat <= 0) {
+    raidingAllOut = true;
+    nextRaidingOnMat = 7;
+  }
+  if (nextDefendingOnMat <= 0) {
+    defendingAllOut = true;
+    nextDefendingOnMat = 7;
+  }
+
+  const totalRaidAwarded = raidPts + (defendingAllOut ? 2 : 0);
+  const totalDefAwarded = defPts + (raidingAllOut ? 2 : 0);
+
+  const label = `Both Out (Raid +${totalRaidAwarded} / Def +${totalDefAwarded})`;
+
+  const event: KabaddiEvent = {
+    id: `kb-both-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team: raidingTeam,
+    half: state.currentHalf,
+    label,
+    points: totalRaidAwarded + totalDefAwarded,
+    kind: "BOTH_OUT",
+    raiderName: raiderName ?? state.activeRaiderName ?? null,
+    isSuperTackle,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    raidingTeam: defendingTeam,
+    activeRaiderName: null,
+    teamAPoints:
+      state.teamAPoints + (raidingTeam === "A" ? totalRaidAwarded : totalDefAwarded),
+    teamBPoints:
+      state.teamBPoints + (raidingTeam === "B" ? totalRaidAwarded : totalDefAwarded),
+    teamAOnMat: raidingTeam === "A" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamBOnMat: raidingTeam === "B" ? nextRaidingOnMat : nextDefendingOnMat,
+    teamAAllOuts:
+      state.teamAAllOuts +
+      (raidingTeam === "A" && defendingAllOut ? 1 : 0) +
+      (defendingTeam === "A" && raidingAllOut ? 1 : 0),
+    teamBAllOuts:
+      state.teamBAllOuts +
+      (raidingTeam === "B" && defendingAllOut ? 1 : 0) +
+      (defendingTeam === "B" && raidingAllOut ? 1 : 0),
+    teamARaidPts: raidingTeam === "A" ? state.teamARaidPts + raidPts : state.teamARaidPts,
+    teamBRaidPts: raidingTeam === "B" ? state.teamBRaidPts + raidPts : state.teamBRaidPts,
+    teamATacklePts: defendingTeam === "A" ? state.teamATacklePts + defPts : state.teamATacklePts,
+    teamBTacklePts: defendingTeam === "B" ? state.teamBTacklePts + defPts : state.teamBTacklePts,
+    teamASuperTackles:
+      defendingTeam === "A" && isSuperTackle ? state.teamASuperTackles + 1 : state.teamASuperTackles,
+    teamBSuperTackles:
+      defendingTeam === "B" && isSuperTackle ? state.teamBSuperTackles + 1 : state.teamBSuperTackles,
     events: [event, ...state.events].slice(0, MAX_EVENTS),
     history: pushKabaddiSnapshot(state),
   };

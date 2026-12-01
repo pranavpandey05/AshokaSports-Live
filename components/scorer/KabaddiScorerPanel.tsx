@@ -5,9 +5,14 @@ import { RotateCcw, Flame, Shield, Zap, ArrowLeftRight, Minus, Plus } from "luci
 import {
   KabaddiMatchState,
   applyKabaddiAction,
+  applyKabaddiBonusAndTackle,
+  applyKabaddiBothOut,
+  applyKabaddiDefenderLineOut,
   applyKabaddiEmptyRaid,
   applyKabaddiRaid,
+  applyKabaddiSelfOut,
   applyKabaddiTackle,
+  applyKabaddiTechnicalPoint,
   setKabaddiHalf,
   setKabaddiOnMat,
   setKabaddiRaidingTeam,
@@ -481,6 +486,116 @@ export function KabaddiScorerPanel({
                 : `${defendingCode} Tackle (+1)`}
             </span>
           </button>
+        </div>
+
+        {/* Pro Edge-Case & Split-Point Events */}
+        <div className="pt-3 border-t border-slate-200 space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Special &amp; Split-Point Events
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+            <button
+              type="button"
+              disabled={isLocked || defendingOnMat < 1}
+              onClick={() => {
+                const next = applyKabaddiDefenderLineOut(
+                  state,
+                  raidingTeam,
+                  0,
+                  false,
+                  state.activeRaiderName
+                );
+                onChangeState(
+                  next,
+                  `Half ${next.currentHalf} • ${raidingCode} Defender Line-Out (+1)`
+                );
+              }}
+              className="h-11 px-2 rounded-xl bg-white border border-slate-300 hover:border-[#1E3A8A] font-bold text-[11px] text-[#0F172A] disabled:opacity-45"
+            >
+              Defender Line-Out (+1)
+            </button>
+
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() => {
+                const next = applyKabaddiSelfOut(
+                  state,
+                  raidingTeam,
+                  state.activeRaiderName
+                );
+                onChangeState(
+                  next,
+                  `Half ${next.currentHalf} • ${raidingCode} Raider Self-Out (+1 ${defendingCode})`
+                );
+              }}
+              className="h-11 px-2 rounded-xl bg-white border border-slate-300 hover:border-rose-400 font-bold text-[11px] text-rose-800 disabled:opacity-45"
+            >
+              Raider Self-Out (+1 Def)
+            </button>
+
+            <button
+              type="button"
+              disabled={isLocked || !bonusEligible}
+              onClick={() => {
+                const next = applyKabaddiBonusAndTackle(
+                  state,
+                  raidingTeam,
+                  state.activeRaiderName
+                );
+                onChangeState(
+                  next,
+                  `Half ${next.currentHalf} • Bonus (+1 ${raidingCode}) + Tackle (${defendingCode})`
+                );
+              }}
+              className="h-11 px-2 rounded-xl bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 font-bold text-[11px] text-indigo-900 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Bonus + Tackle
+            </button>
+
+            <button
+              type="button"
+              disabled={isLocked || defendingOnMat < 1}
+              onClick={() => {
+                const next = applyKabaddiBothOut(
+                  state,
+                  raidingTeam,
+                  state.activeRaiderName
+                );
+                onChangeState(
+                  next,
+                  `Half ${next.currentHalf} • Raider & Defender Both Out`
+                );
+              }}
+              className="h-11 px-2 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 font-bold text-[11px] text-amber-900 disabled:opacity-45"
+            >
+              Both Out (Split)
+            </button>
+
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() => {
+                const next = applyKabaddiTechnicalPoint(state, "A");
+                onChangeState(next, `Half ${next.currentHalf} • ${teamACode} Technical Point (+1)`);
+              }}
+              className="h-11 px-2 rounded-xl bg-slate-100 border border-slate-300 hover:bg-slate-200 font-bold text-[11px] text-[#0F172A] disabled:opacity-45"
+            >
+              Tech Pt (+1) {teamACode}
+            </button>
+
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() => {
+                const next = applyKabaddiTechnicalPoint(state, "B");
+                onChangeState(next, `Half ${next.currentHalf} • ${teamBCode} Technical Point (+1)`);
+              }}
+              className="h-11 px-2 rounded-xl bg-slate-100 border border-slate-300 hover:bg-slate-200 font-bold text-[11px] text-[#0F172A] disabled:opacity-45"
+            >
+              Tech Pt (+1) {teamBCode}
+            </button>
+          </div>
         </div>
       </div>
     </div>
