@@ -11,6 +11,8 @@ import {
   Flame,
   ArrowRight,
   ShieldCheck,
+  CheckCircle2,
+  Trophy,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { isFinalStage, isThirdPositionStage } from "@/lib/constants/sports";
@@ -41,6 +43,8 @@ export interface CarouselMatch {
   team_b_score: string | number | null;
   venue: string;
   scheduled_time: string;
+  winner_code?: string | null;
+  result_note?: string | null;
   total_overs?: number | null;
   match_state?: unknown;
   current_detail?: string;
@@ -51,6 +55,8 @@ const FALLBACK_MATCHES: CarouselMatch[] = [];
 
 export function LiveMatchCarousel() {
   const [matches, setMatches] = useState<CarouselMatch[]>(FALLBACK_MATCHES);
+  const [viewFilter, setViewFilter] = useState<"live" | "completed">("live");
+  const hasUserSelectedFilterRef = useRef(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const fetchMatches = async () => {
@@ -64,7 +70,7 @@ export function LiveMatchCarousel() {
         return;
       }
 
-      // Fetch live matches and next upcoming matches (live prioritized first)
+      // Fetch live, scheduled, and recently completed matches
       let { data, error } = await (supabase as any)
         .from("matches")
         .select(`
@@ -74,18 +80,19 @@ export function LiveMatchCarousel() {
           stage_label,
           team_a_score,
           team_b_score,
+          result_note,
           venue,
           scheduled_at,
           total_overs,
           match_state,
           sport:sports(name),
           team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
-          team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
+          team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color),
+          winner:departments!matches_winner_id_fkey(short_code)
         `)
-        .in("status", ["live", "scheduled"])
-        .order("status", { ascending: true }) // 'live' < 'scheduled' alphabetically
-        .order("scheduled_at", { ascending: true })
-        .limit(20);
+        .in("status", ["live", "scheduled", "completed"])
+        .order("scheduled_at", { ascending: false })
+        .limit(40);
 
       if (error && isMissingMatchColumnError(error)) {
         const fallbackRes = await (supabase as any)
@@ -97,16 +104,17 @@ export function LiveMatchCarousel() {
             stage_label,
             team_a_score,
             team_b_score,
+            result_note,
             venue,
             scheduled_at,
             sport:sports(name),
             team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
-            team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
+            team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color),
+            winner:departments!matches_winner_id_fkey(short_code)
           `)
-          .in("status", ["live", "scheduled"])
-          .order("status", { ascending: true })
-          .order("scheduled_at", { ascending: true })
-          .limit(20);
+          .in("status", ["live", "scheduled", "completed"])
+          .order("scheduled_at", { ascending: false })
+          .limit(40);
         data = fallbackRes.data;
         error = fallbackRes.error;
       }
@@ -142,6 +150,8 @@ export function LiveMatchCarousel() {
                     minute: "2-digit",
                   })
                 : "TBD",
+              winner_code: m.winner?.short_code || null,
+              result_note: m.result_note || null,
               total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
               match_state: m.match_state || null,
               current_detail: getMatchSummaryDetail(
@@ -156,13 +166,20 @@ export function LiveMatchCarousel() {
             };
           })
           .sort((a: any, b: any) => {
-            const rankA = a.status === "live" ? 0 : 1;
-            const rankB = b.status === "live" ? 0 : 1;
+            const rank = (s: string) => (s === "live" ? 0 : s === "scheduled" ? 1 : 2);
+            const rankA = rank(a.status);
+            const rankB = rank(b.status);
             if (rankA !== rankB) return rankA - rankB;
-            return a._sortTs - b._sortTs;
-          })
-          .slice(0, 12);
+            return a.status === "completed" ? b._sortTs - a._sortTs : a._sortTs - b._sortTs;
+          });
         setMatches(formatted);
+        if (!hasUserSelectedFilterRef.current) {
+          const hasActive = formatted.some((m) => m.status === "live" || m.status === "scheduled");
+          const hasCompleted = formatted.some((m) => m.status === "completed");
+          if (!hasActive && hasCompleted) {
+            setViewFilter("completed");
+          }
+        }
       } else {
         setMatches(FALLBACK_MATCHES);
       }
@@ -294,12 +311,16 @@ export function LiveMatchCarousel() {
     }
   };
 
+  const liveMatches = matches.filter((m) => m.status === "live" || m.status === "scheduled");
+  const completedMatches = matches.filter((m) => m.status === "completed");
   const liveCount = matches.filter((m) => m.status === "live").length;
+  const visibleMatches =
+    viewFilter === "completed" ? completedMatches.slice(0, 12) : liveMatches.slice(0, 12);
 
   return (
     <section className="space-y-4 w-full max-w-full overflow-hidden">
       {/* Header bar with controls */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626] animate-pulse"></span>
@@ -314,43 +335,91 @@ export function LiveMatchCarousel() {
           )}
         </div>
 
-        {/* Carousel Scroll Controls (visible only when multiple matches exist) */}
-        {matches.length > 1 && (
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
+          {/* Live / Completed Toggle */}
+          <div className="inline-flex p-0.5 rounded-lg bg-slate-100 border border-[#E2E8F0] text-xs font-bold">
             <button
-              onClick={() => scroll("left")}
-              className="w-8 h-8 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-slate-50 transition-colors shadow-xs"
-              aria-label="Scroll left"
+              type="button"
+              onClick={() => {
+                hasUserSelectedFilterRef.current = true;
+                setViewFilter("live");
+              }}
+              className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${
+                viewFilter === "live"
+                  ? "bg-white text-[#0F172A] shadow-2xs"
+                  : "text-[#475569] hover:text-[#0F172A]"
+              }`}
             >
-              <ChevronLeft className="w-4 h-4" />
+              Live ({liveMatches.length})
             </button>
             <button
-              onClick={() => scroll("right")}
-              className="w-8 h-8 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-slate-50 transition-colors shadow-xs"
-              aria-label="Scroll right"
+              type="button"
+              onClick={() => {
+                hasUserSelectedFilterRef.current = true;
+                setViewFilter("completed");
+              }}
+              className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${
+                viewFilter === "completed"
+                  ? "bg-white text-[#0F172A] shadow-2xs"
+                  : "text-[#475569] hover:text-[#0F172A]"
+              }`}
             >
-              <ChevronRight className="w-4 h-4" />
+              Completed ({completedMatches.length})
             </button>
           </div>
-        )}
+
+          {/* Carousel Scroll Controls (visible only when multiple matches exist) */}
+          {visibleMatches.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => scroll("left")}
+                className="w-8 h-8 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-slate-50 transition-colors shadow-xs"
+                aria-label="Scroll left"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => scroll("right")}
+                className="w-8 h-8 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-slate-50 transition-colors shadow-xs"
+                aria-label="Scroll right"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Horizontal Carousel Track (or full-width card when 1 match) or Clean Empty State */}
-      {matches.length === 0 ? (
+      {visibleMatches.length === 0 ? (
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-7 text-center space-y-2 shadow-xs">
           <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
             <Radio className="w-5 h-5 text-slate-400" />
           </div>
-          <h3 className="text-sm font-bold text-[#0F172A]">No Matches Currently Scheduled or Live</h3>
-          <p className="text-xs text-[#475569] max-w-md mx-auto">
-            Live pitch scores and upcoming tournament fixtures will appear here in real time once ground scorers and the Sports Committee broadcast matches.
-          </p>
+          <h3 className="text-sm font-bold text-[#0F172A]">
+            {viewFilter === "completed"
+              ? "No Completed Matches Yet"
+              : "No Live or Upcoming Matches"}
+          </h3>
           <div className="pt-2 flex items-center justify-center gap-2">
+            {viewFilter === "live" && completedMatches.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  hasUserSelectedFilterRef.current = true;
+                  setViewFilter("completed");
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+              >
+                <span>View {completedMatches.length} Completed</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
             <Link
               href="/fixtures"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1E3A8A]/10 text-[#1E3A8A] hover:bg-[#1E3A8A] hover:text-white transition-colors"
             >
-              <span>View Fixtures & Rules</span>
+              <span>View Fixtures</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -359,30 +428,33 @@ export function LiveMatchCarousel() {
         <div
           ref={scrollContainerRef}
           className={
-            matches.length === 1
+            visibleMatches.length === 1
               ? "w-full max-w-full"
-              : matches.length === 2
+              : visibleMatches.length === 2
               ? "w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x snap-x snap-mandatory md:grid md:grid-cols-2 md:overflow-visible md:pb-0"
               : "w-full max-w-full flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 scroll-smooth no-scrollbar touch-pan-x snap-x snap-mandatory"
           }
-          style={matches.length === 1 ? undefined : { scrollbarWidth: "none", msOverflowStyle: "none" }}
+          style={visibleMatches.length === 1 ? undefined : { scrollbarWidth: "none", msOverflowStyle: "none" }}
         >
-        {matches.map((match) => {
+        {visibleMatches.map((match) => {
           const isLive = match.status === "live";
+          const isCompleted = match.status === "completed";
           const isBoys = match.bracket_gender === "boys";
 
           return (
             <div
               key={match.id}
               className={`${
-                matches.length === 1
+                visibleMatches.length === 1
                   ? "w-full max-w-full"
-                  : matches.length === 2
+                  : visibleMatches.length === 2
                   ? "w-full min-w-full sm:min-w-0 sm:w-[340px] md:w-full shrink-0 snap-start"
                   : "w-full min-w-full sm:min-w-0 sm:w-[340px] shrink-0 snap-start"
               } bg-white border rounded-xl p-4 sm:p-5 shadow-xs flex flex-col justify-between transition-all hover:shadow-md ${
                 isLive
                   ? "border-[#DC2626]/40 ring-1 ring-[#DC2626]/20"
+                  : isCompleted
+                  ? "border-emerald-200"
                   : "border-[#E2E8F0] hover:border-slate-300"
               }`}
             >
@@ -395,6 +467,11 @@ export function LiveMatchCarousel() {
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider bg-[#DC2626] text-white shadow-xs">
                         <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping mr-1"></span>
                         LIVE
+                      </span>
+                    ) : isCompleted ? (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3 mr-1 text-emerald-700" />
+                        COMPLETED
                       </span>
                     ) : (
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200">
@@ -449,7 +526,7 @@ export function LiveMatchCarousel() {
                     </div>
                     <div
                       className={`font-mono tabular-nums text-lg font-bold ${
-                        isLive ? "text-[#0F172A]" : "text-slate-400"
+                        isLive || isCompleted ? "text-[#0F172A]" : "text-slate-400"
                       }`}
                     >
                       {match.team_a_score ?? "-"}
@@ -474,7 +551,7 @@ export function LiveMatchCarousel() {
                     </div>
                     <div
                       className={`font-mono tabular-nums text-lg font-bold ${
-                        isLive ? "text-[#0F172A]" : "text-slate-400"
+                        isLive || isCompleted ? "text-[#0F172A]" : "text-slate-400"
                       }`}
                     >
                       {match.team_b_score ?? "-"}
@@ -547,14 +624,23 @@ export function LiveMatchCarousel() {
                     <MapPin className="w-3.5 h-3.5 text-[#1E3A8A] shrink-0" />
                     <span className="truncate">{match.venue}</span>
                   </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium pt-0.5">
-                    <span>{match.scheduled_time}</span>
-                    {match.current_detail && (
-                      <span className="text-[#1E3A8A] font-semibold truncate max-w-[165px]">
-                        {match.current_detail}
+                  {isCompleted && (match.result_note || match.winner_code) ? (
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 pt-0.5 truncate">
+                      <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span className="truncate">
+                        {match.result_note || `Winner: ${match.winner_code}`}
                       </span>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium pt-0.5">
+                      <span>{match.scheduled_time}</span>
+                      {match.current_detail && (
+                        <span className="text-[#1E3A8A] font-semibold truncate max-w-[165px]">
+                          {match.current_detail}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
