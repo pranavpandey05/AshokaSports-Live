@@ -560,7 +560,7 @@ export function LiveMatchCarousel() {
                   </div>
                 </div>
 
-                {/* Match Venue, Cricket Mini-Scorecard & Time Detail */}
+                {/* Cricket Broadcast Strip (Active Batters, Striker Indicator, Bowler & Over Strip) */}
                 {normalizeSportKey(match.sport_name) === "cricket" && (() => {
                   const cState = parseCricketState(
                     match.match_state,
@@ -573,30 +573,44 @@ export function LiveMatchCarousel() {
                   const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
                   const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
                   const overBalls = getCurrentOverEvents(activeInn);
-                  if (!striker && !bowler && overBalls.length === 0) return null;
+                  if (!isLive && !striker && !nonStriker && !bowler && overBalls.length === 0) {
+                    return null;
+                  }
+                  const strikerLabel = striker
+                    ? `${formatPlayerTagName(striker.name || "Batter", striker.isCaptain, striker.isWicketkeeper)}* ${striker.runs}(${striker.balls})`
+                    : "—";
+                  const nonStrikerLabel = nonStriker
+                    ? `${formatPlayerTagName(nonStriker.name || "Batter", nonStriker.isCaptain, nonStriker.isWicketkeeper)} ${nonStriker.runs}(${nonStriker.balls})`
+                    : "—";
+                  const bowlerLabel = bowler
+                    ? `${formatPlayerTagName(bowler.name || "Bowler", bowler.isCaptain, bowler.isWicketkeeper)} ${bowler.wickets}-${bowler.runsConceded} (${formatOvers(bowler.legalBalls)})`
+                    : "—";
+
                   return (
-                    <div className="mb-2.5 p-2.5 rounded-lg bg-blue-50/50 border border-blue-200/80 text-[11px] space-y-1.5">
-                      {(striker || nonStriker) && (
-                        <div className="flex items-center justify-between gap-2 text-[#0F172A] font-semibold truncate">
-                          <span className="truncate">
-                            {striker
-                              ? `${formatPlayerTagName(striker.name, striker.isCaptain, striker.isWicketkeeper)}* ${striker.runs}(${striker.balls})`
-                              : ""}
+                    <div className="mb-2.5 p-2.5 rounded-lg bg-blue-50/60 border border-blue-200/80 text-[11px] space-y-1.5">
+                      {/* Active Batters Broadcast Strip */}
+                      <div className="grid grid-cols-2 gap-2 items-center">
+                        <div className="flex items-center gap-1 min-w-0 font-bold text-[#0F172A]">
+                          <span className="px-1 py-0.5 rounded bg-[#1E3A8A] text-white text-[9px] font-extrabold uppercase tracking-wider shrink-0">
+                            Bat*
                           </span>
-                          {nonStriker && (
-                            <span className="text-[#475569] truncate">
-                              {nonStriker.name} {nonStriker.runs}({nonStriker.balls})
-                            </span>
-                          )}
+                          <span className="truncate font-mono text-[11px]">{strikerLabel}</span>
                         </div>
-                      )}
-                      {bowler && (
-                        <div className="text-[10px] font-mono text-[#1E3A8A] truncate">
-                          Bowl: {bowler.name} {bowler.wickets}-{bowler.runsConceded} ({formatOvers(bowler.legalBalls)})
+                        <div className="flex items-center justify-end gap-1 min-w-0 font-semibold text-[#475569]">
+                          <span className="truncate font-mono text-[11px] text-right">
+                            {nonStrikerLabel}
+                          </span>
                         </div>
-                      )}
+                      </div>
+
+                      {/* Active Bowler */}
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-[#1E3A8A] border-t border-blue-200/60 pt-1">
+                        <span className="truncate font-semibold">Bowl: {bowlerLabel}</span>
+                      </div>
+
+                      {/* Current Over Ball Strip */}
                       {overBalls.length > 0 && (
-                        <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                        <div className="flex items-center gap-1 flex-wrap pt-0.5 border-t border-blue-200/60">
                           <span className="text-[10px] font-bold text-slate-500">Ov:</span>
                           {overBalls.map((ev) => (
                             <span
