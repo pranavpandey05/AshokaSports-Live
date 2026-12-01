@@ -509,57 +509,88 @@ export function LiveMatchCarousel() {
                 </div>
 
                 {/* Score Area: Team A vs Team B */}
-                <div className="py-4 space-y-3">
-                  {/* Team A */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-2.5 h-6 rounded-full shrink-0 shadow-xs"
-                        style={{ backgroundColor: match.team_a_color }}
-                      ></span>
-                      <div className="min-w-0">
-                        <div className="font-extrabold text-sm text-[#0F172A] truncate">
-                          {match.team_a_code}
-                        </div>
-                        <div className="text-[11px] text-[#475569] truncate max-w-[130px]">
-                          {match.team_a_name}
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className={`font-mono tabular-nums text-lg font-bold ${
-                        isLive || isCompleted ? "text-[#0F172A]" : "text-slate-400"
-                      }`}
-                    >
-                      {match.team_a_score ?? "-"}
-                    </div>
-                  </div>
+                {(() => {
+                  const isCricketCard = normalizeSportKey(match.sport_name) === "cricket";
+                  const cParsed = isCricketCard
+                    ? parseCricketState(
+                        match.match_state,
+                        match.team_a_score,
+                        match.team_b_score,
+                        match.total_overs
+                      )
+                    : null;
+                  const inn2Empty =
+                    cParsed &&
+                    cParsed.innings2.legalBalls === 0 &&
+                    cParsed.innings2.runs === 0 &&
+                    cParsed.innings2.wickets === 0;
+                  const teamAYetToBat =
+                    Boolean(isLive && inn2Empty && cParsed?.innings2.battingTeam === "A");
+                  const teamBYetToBat =
+                    Boolean(isLive && inn2Empty && cParsed?.innings2.battingTeam === "B");
 
-                  {/* Team B */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-2.5 h-6 rounded-full shrink-0 shadow-xs"
-                        style={{ backgroundColor: match.team_b_color }}
-                      ></span>
-                      <div className="min-w-0">
-                        <div className="font-extrabold text-sm text-[#0F172A] truncate">
-                          {match.team_b_code}
+                  return (
+                    <div className="py-4 space-y-3">
+                      {/* Team A */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-2.5 h-6 rounded-full shrink-0 shadow-xs"
+                            style={{ backgroundColor: match.team_a_color }}
+                          ></span>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-sm text-[#0F172A] truncate">
+                              {match.team_a_code}
+                            </div>
+                            <div className="text-[11px] text-[#475569] truncate max-w-[130px]">
+                              {match.team_a_name}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#475569] truncate max-w-[130px]">
-                          {match.team_b_name}
+                        <div
+                          className={`font-mono tabular-nums ${
+                            teamAYetToBat
+                              ? "text-xs font-bold text-slate-500"
+                              : `text-lg font-bold ${
+                                  isLive || isCompleted ? "text-[#0F172A]" : "text-slate-400"
+                                }`
+                          }`}
+                        >
+                          {teamAYetToBat ? "Yet to bat" : match.team_a_score ?? "-"}
+                        </div>
+                      </div>
+
+                      {/* Team B */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-2.5 h-6 rounded-full shrink-0 shadow-xs"
+                            style={{ backgroundColor: match.team_b_color }}
+                          ></span>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-sm text-[#0F172A] truncate">
+                              {match.team_b_code}
+                            </div>
+                            <div className="text-[11px] text-[#475569] truncate max-w-[130px]">
+                              {match.team_b_name}
+                            </div>
+                          </div>
+                        </div>
+                        <div
+                          className={`font-mono tabular-nums ${
+                            teamBYetToBat
+                              ? "text-xs font-bold text-slate-500"
+                              : `text-lg font-bold ${
+                                  isLive || isCompleted ? "text-[#0F172A]" : "text-slate-400"
+                                }`
+                          }`}
+                        >
+                          {teamBYetToBat ? "Yet to bat" : match.team_b_score ?? "-"}
                         </div>
                       </div>
                     </div>
-                    <div
-                      className={`font-mono tabular-nums text-lg font-bold ${
-                        isLive || isCompleted ? "text-[#0F172A]" : "text-slate-400"
-                      }`}
-                    >
-                      {match.team_b_score ?? "-"}
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Cricket Broadcast Strip (Stacked Batters + Right-Aligned Bowler + Win Prediction + Over Strip) */}
                 {normalizeSportKey(match.sport_name) === "cricket" && (() => {

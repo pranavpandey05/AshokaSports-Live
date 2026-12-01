@@ -24,6 +24,8 @@ interface CricketScorecardProps {
   teamBScore: string | number | null;
   totalOvers?: number | null;
   matchState?: unknown;
+  teamASquad?: { id: string; name: string; isCaptain?: boolean; isWicketkeeper?: boolean }[];
+  teamBSquad?: { id: string; name: string; isCaptain?: boolean; isWicketkeeper?: boolean }[];
 }
 
 export function CricketScorecard({
@@ -38,6 +40,8 @@ export function CricketScorecard({
   teamBScore,
   totalOvers,
   matchState,
+  teamASquad = [],
+  teamBSquad = [],
 }: CricketScorecardProps) {
   const cState = parseCricketState(matchState, teamAScore, teamBScore, totalOvers);
   const [selectedInnings, setSelectedInnings] = useState<1 | 2>(cState.currentInnings);
@@ -88,17 +92,28 @@ export function CricketScorecard({
 
   const innA = cState.innings1.battingTeam === "A" ? cState.innings1 : cState.innings2;
   const innB = cState.innings1.battingTeam === "B" ? cState.innings1 : cState.innings2;
+  const isInn2YetToBat =
+    cState.innings2.legalBalls === 0 &&
+    cState.innings2.runs === 0 &&
+    cState.innings2.wickets === 0;
+  const isAYetToBat = cState.innings2.battingTeam === "A" && isInn2YetToBat;
+  const isBYetToBat = cState.innings2.battingTeam === "B" && isInn2YetToBat;
 
   return (
     <div className="space-y-5">
       {/* 1. Google-Style Compact Match Header Bar */}
       <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-          <div className="flex items-center gap-2 text-xs font-extrabold text-[#1E3A8A]">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-[#1E3A8A]">
             <Clock className="w-3.5 h-3.5" />
             <span>
               Innings {cState.currentInnings} of 2 • {cState.totalOvers} Overs Match
             </span>
+            {cState.tossWinner && cState.tossDecision && (
+              <span className="text-[11px] font-semibold text-slate-600">
+                • Toss: {cState.tossWinner === "A" ? teamACode : teamBCode} elected to {cState.tossDecision} first
+              </span>
+            )}
             {cState.breakStatus && cState.breakStatus !== "none" && (
               <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold uppercase tracking-wider">
                 {cState.breakStatus === "innings_break" ? "Innings Break" : "Drinks Break"}
@@ -145,12 +160,20 @@ export function CricketScorecard({
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="font-mono text-2xl font-extrabold tabular-nums text-[#0F172A]">
-                {innA.runs}/{innA.wickets}
-              </div>
-              <div className="text-[11px] font-mono text-[#475569]">
-                ({formatOvers(innA.legalBalls)}/{cState.totalOvers} ov)
-              </div>
+              {isAYetToBat ? (
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Yet to bat
+                </div>
+              ) : (
+                <>
+                  <div className="font-mono text-2xl font-extrabold tabular-nums text-[#0F172A]">
+                    {innA.runs}/{innA.wickets}
+                  </div>
+                  <div className="text-[11px] font-mono text-[#475569]">
+                    ({formatOvers(innA.legalBalls)}/{cState.totalOvers} ov)
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -181,12 +204,20 @@ export function CricketScorecard({
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="font-mono text-2xl font-extrabold tabular-nums text-[#0F172A]">
-                {innB.runs}/{innB.wickets}
-              </div>
-              <div className="text-[11px] font-mono text-[#475569]">
-                ({formatOvers(innB.legalBalls)}/{cState.totalOvers} ov)
-              </div>
+              {isBYetToBat ? (
+                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Yet to bat
+                </div>
+              ) : (
+                <>
+                  <div className="font-mono text-2xl font-extrabold tabular-nums text-[#0F172A]">
+                    {innB.runs}/{innB.wickets}
+                  </div>
+                  <div className="text-[11px] font-mono text-[#475569]">
+                    ({formatOvers(innB.legalBalls)}/{cState.totalOvers} ov)
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -276,7 +307,8 @@ export function CricketScorecard({
               : "bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0] hover:text-[#0F172A]"
           }`}
         >
-          2nd Innings • {inn2Code} ({cState.innings2.runs}/{cState.innings2.wickets})
+          2nd Innings • {inn2Code} (
+          {isInn2YetToBat ? "Yet to bat" : `${cState.innings2.runs}/${cState.innings2.wickets}`})
         </button>
       </div>
 
@@ -290,7 +322,9 @@ export function CricketScorecard({
             </h3>
           </div>
           <span className="font-mono text-xs font-bold text-[#1E3A8A]">
-            {displayedInn.runs}/{displayedInn.wickets} ({formatOvers(displayedInn.legalBalls)} Ov)
+            {selectedInnings === 2 && isInn2YetToBat
+              ? "Yet to bat"
+              : `${displayedInn.runs}/${displayedInn.wickets} (${formatOvers(displayedInn.legalBalls)} Ov)`}
           </span>
         </div>
 
@@ -312,7 +346,14 @@ export function CricketScorecard({
                 (() => {
                   const fallbackRoster =
                     displayedInn.battingTeam === "A" ? cState.teamARoster : cState.teamBRoster;
-                  const preStartPlayers = yetToBat.length > 0 ? yetToBat : fallbackRoster;
+                  const propSquad =
+                    displayedInn.battingTeam === "A" ? teamASquad : teamBSquad;
+                  const preStartPlayers =
+                    yetToBat.length > 0
+                      ? yetToBat
+                      : fallbackRoster.length > 0
+                      ? fallbackRoster
+                      : propSquad;
                   if (preStartPlayers.length === 0) {
                     return (
                       <tr>

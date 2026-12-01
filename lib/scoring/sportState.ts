@@ -120,6 +120,8 @@ export interface CricketSnapshot {
   currentInnings: 1 | 2;
   targetRuns: number | null;
   breakStatus?: CricketBreakStatus;
+  tossWinner?: "A" | "B" | null;
+  tossDecision?: "bat" | "bowl" | null;
   teamARoster: CricketRosterPlayer[];
   teamBRoster: CricketRosterPlayer[];
   innings1: CricketInningsState;
@@ -132,6 +134,8 @@ export interface CricketMatchState {
   currentInnings: 1 | 2;
   targetRuns: number | null;
   breakStatus?: CricketBreakStatus;
+  tossWinner?: "A" | "B" | null;
+  tossDecision?: "bat" | "bowl" | null;
   teamARoster: CricketRosterPlayer[];
   teamBRoster: CricketRosterPlayer[];
   innings1: CricketInningsState;
@@ -392,6 +396,8 @@ export function createInitialCricketState(
     currentInnings: 1,
     targetRuns: null,
     breakStatus: "none",
+    tossWinner: null,
+    tossDecision: null,
     teamARoster: [],
     teamBRoster: [],
     innings1: emptyInnings(firstBattingTeam),
@@ -482,6 +488,8 @@ export function parseCricketState(
         obj.breakStatus === "innings_break" || obj.breakStatus === "drinks_break"
           ? obj.breakStatus
           : "none",
+      tossWinner: obj.tossWinner === "A" || obj.tossWinner === "B" ? obj.tossWinner : null,
+      tossDecision: obj.tossDecision === "bat" || obj.tossDecision === "bowl" ? obj.tossDecision : null,
       teamARoster: Array.isArray(obj.teamARoster) ? obj.teamARoster : [],
       teamBRoster: Array.isArray(obj.teamBRoster) ? obj.teamBRoster : [],
       innings1: hydrateInnings(obj.innings1, "A", maxBalls),
@@ -509,6 +517,8 @@ function pushCricketSnapshot(state: CricketMatchState): CricketSnapshot[] {
     currentInnings: state.currentInnings,
     targetRuns: state.targetRuns,
     breakStatus: state.breakStatus || "none",
+    tossWinner: state.tossWinner ?? null,
+    tossDecision: state.tossDecision ?? null,
     teamARoster: cloneRoster(state.teamARoster),
     teamBRoster: cloneRoster(state.teamBRoster),
     innings1: cloneInnings(state.innings1),
@@ -1175,6 +1185,60 @@ export function switchCricketInnings(
   });
 }
 
+export function setCricketToss(
+  state: CricketMatchState,
+  tossWinner: "A" | "B",
+  tossDecision: "bat" | "bowl"
+): CricketMatchState {
+  const firstBattingTeam: "A" | "B" =
+    tossDecision === "bat" ? tossWinner : tossWinner === "A" ? "B" : "A";
+  const secondBattingTeam: "A" | "B" = firstBattingTeam === "A" ? "B" : "A";
+
+  const playStarted =
+    state.innings1.legalBalls > 0 ||
+    state.innings1.runs > 0 ||
+    state.innings2.legalBalls > 0 ||
+    state.innings2.runs > 0;
+
+  if (playStarted) {
+    return {
+      ...state,
+      tossWinner,
+      tossDecision,
+    };
+  }
+
+  const orderChanged = state.innings1.battingTeam !== firstBattingTeam;
+  return syncBothInningsRosters({
+    ...state,
+    tossWinner,
+    tossDecision,
+    innings1: orderChanged
+      ? {
+          ...cloneInnings(state.innings1),
+          battingTeam: firstBattingTeam,
+          batters: [],
+          bowlers: [],
+          strikerId: null,
+          nonStrikerId: null,
+          currentBowlerId: null,
+        }
+      : state.innings1,
+    innings2: orderChanged
+      ? {
+          ...cloneInnings(state.innings2),
+          battingTeam: secondBattingTeam,
+          batters: [],
+          bowlers: [],
+          strikerId: null,
+          nonStrikerId: null,
+          currentBowlerId: null,
+        }
+      : state.innings2,
+    history: pushCricketSnapshot(state),
+  });
+}
+
 export function swapCricketBattingOrder(state: CricketMatchState): CricketMatchState {
   const newFirst: "A" | "B" = state.innings1.battingTeam === "A" ? "B" : "A";
   const newSecond: "A" | "B" = newFirst === "A" ? "B" : "A";
@@ -1210,6 +1274,8 @@ export function undoCricketAction(state: CricketMatchState): CricketMatchState {
     currentInnings: prev.currentInnings,
     targetRuns: prev.targetRuns,
     breakStatus: prev.breakStatus || "none",
+    tossWinner: prev.tossWinner !== undefined ? prev.tossWinner : state.tossWinner ?? null,
+    tossDecision: prev.tossDecision !== undefined ? prev.tossDecision : state.tossDecision ?? null,
     teamARoster: cloneRoster(prev.teamARoster || state.teamARoster),
     teamBRoster: cloneRoster(prev.teamBRoster || state.teamBRoster),
     innings1: cloneInnings(prev.innings1),
@@ -1296,15 +1362,33 @@ export function computeCricketWinProbability(
     return null;
   }
 
+  const parRate =
+    state.totalOvers <= 6
+      ? 10.0
+      : state.totalOvers <= 12
+      ? 8.5
+      : state.totalOvers <= 20
+      ? 7.8
+      : 6.2;
+
   let battingWinProb = 50;
   if (state.currentInnings === 1) {
-    const parRate = 8.5;
+    const progress = Math.min(1, activeInn.legalBalls / maxBalls);
     const crr = activeInn.legalBalls > 0 ? (activeInn.runs * 6) / activeInn.legalBalls : parRate;
+    // Blend CRR with parRate early so a single boundary/dot ball doesn't cause extreme swings
+    const crrWeight = Math.min(0.85, activeInn.legalBalls / Math.max(6, maxBalls * 0.45));
+    const blendedRate = parRate * (1 - crrWeight) + crr * crrWeight;
+    const projectedRuns = activeInn.runs + ((maxBalls - activeInn.legalBalls) * blendedRate) / 6;
+    const parTotal = state.totalOvers * parRate;
     const wicketsInHand = Math.max(0, 10 - activeInn.wickets);
-    const rateDelta = crr - parRate;
-    const wicketFactor = (wicketsInHand - 6) * 2.5;
-    const raw = 50 + rateDelta * 4.5 + wicketFactor;
-    battingWinProb = Math.min(84, Math.max(16, Math.round(raw)));
+    const expectedWicketsLost = progress * 5.5;
+    const wicketBalance = (10 - activeInn.wickets) - (10 - expectedWicketsLost);
+
+    const runRatio = parTotal > 0 ? (projectedRuns - parTotal) / parTotal : 0;
+    const rawShift = runRatio * 42 + wicketBalance * 2.2;
+    const maxSwing = 10 + progress * 24;
+    const clampedShift = Math.max(-maxSwing, Math.min(maxSwing, rawShift));
+    battingWinProb = Math.round(50 + clampedShift);
   } else {
     const target = state.targetRuns ?? state.innings1.runs + 1;
     const runsNeeded = target - activeInn.runs;
@@ -1317,12 +1401,18 @@ export function computeCricketWinProbability(
       battingWinProb = runsNeeded === 1 ? 50 : 0;
     } else {
       const rrr = (runsNeeded * 6) / ballsRemaining;
-      const crr = activeInn.legalBalls > 0 ? (activeInn.runs * 6) / activeInn.legalBalls : 7.5;
-      const parRate = (target * 6) / maxBalls;
-      const rateAdvantage = Math.max(crr, parRate) - rrr;
-      const wicketBonus = (wicketsInHand - 5) * 4;
-      const raw = 52 + rateAdvantage * 6 + wicketBonus;
-      battingWinProb = Math.min(98, Math.max(2, Math.round(raw)));
+      const crr = activeInn.legalBalls > 0 ? (activeInn.runs * 6) / activeInn.legalBalls : parRate;
+      const targetRate = (target * 6) / maxBalls;
+      const chaseProgress = Math.min(1, activeInn.legalBalls / maxBalls);
+      const earlyBlend = Math.min(1, activeInn.legalBalls / 12);
+      const effectivePace = targetRate * (1 - earlyBlend) + crr * earlyBlend;
+
+      const rateDiff = effectivePace - rrr;
+      const wicketFactor = (wicketsInHand - 5) * 3.5;
+      const raw = 50 + rateDiff * 5.2 + wicketFactor;
+      const maxSwing = 18 + chaseProgress * 30;
+      const clamped = Math.max(50 - maxSwing, Math.min(50 + maxSwing, raw));
+      battingWinProb = Math.min(98, Math.max(2, Math.round(clamped)));
     }
   }
 

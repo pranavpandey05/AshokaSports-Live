@@ -800,6 +800,13 @@ export default function ScorerPage() {
     e.preventDefault();
     if (!newPlayerName.trim() || !newPlayerRoll.trim()) return;
 
+    const targetDept =
+      activeMatch &&
+      newPlayerDept !== activeMatch.team_a_code &&
+      newPlayerDept !== activeMatch.team_b_code
+        ? activeMatch.team_a_code
+        : newPlayerDept;
+
     const newP: ScorerPlayer = {
       id: `p-new-${Date.now()}`,
       full_name: newPlayerName.trim(),
@@ -808,12 +815,12 @@ export default function ScorerPage() {
       jersey_no: newPlayerJersey === "" ? null : Number(newPlayerJersey),
       role: newPlayerRole,
       is_starting: true,
-      department_code: newPlayerDept,
+      department_code: targetDept,
     };
 
     setPlayersList((prev) => ({
       ...prev,
-      [newPlayerDept]: [...(prev[newPlayerDept] || []), newP],
+      [targetDept]: [...(prev[targetDept] || []), newP],
     }));
 
     setNewPlayerName("");
@@ -1416,7 +1423,19 @@ export default function ScorerPage() {
 
           <button
             onClick={() => {
-              setNewPlayerDept(activeMatch.team_a_code);
+              let defaultDept = activeMatch.team_a_code;
+              if (normalizeSportKey(activeMatch.sport_name) === "cricket") {
+                const cState = parseCricketState(
+                  activeMatch.match_state,
+                  activeMatch.team_a_score,
+                  activeMatch.team_b_score,
+                  activeMatch.total_overs
+                );
+                const batTeam = cState.currentInnings === 1 ? cState.innings1.battingTeam : cState.innings2.battingTeam;
+                defaultDept = batTeam === "B" ? activeMatch.team_b_code : activeMatch.team_a_code;
+              }
+              setNewPlayerDept(defaultDept);
+              setNewPlayerGender(activeMatch.bracket_gender);
               setShowAddPlayerModal(true);
             }}
             className="px-3.5 py-2 rounded-lg bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#1E3A8A]/90 transition-colors flex items-center gap-1.5 self-start sm:self-center shadow-xs"
@@ -1565,18 +1584,31 @@ export default function ScorerPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-[#0F172A] mb-1">
-                    Department:
+                    Match Team / Dept:
                   </label>
                   <select
                     value={newPlayerDept}
                     onChange={(e) => setNewPlayerDept(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-bold"
                   >
-                    {AITM_DEPARTMENTS.map((d) => (
-                      <option key={d.code} value={d.code}>
-                        {d.code} ({d.name})
-                      </option>
-                    ))}
+                    {activeMatch ? (
+                      [
+                        { code: activeMatch.team_a_code, name: activeMatch.team_a_name },
+                        ...(activeMatch.team_b_code !== activeMatch.team_a_code
+                          ? [{ code: activeMatch.team_b_code, name: activeMatch.team_b_name }]
+                          : []),
+                      ].map((t) => (
+                        <option key={t.code} value={t.code}>
+                          {t.code} ({t.name})
+                        </option>
+                      ))
+                    ) : (
+                      AITM_DEPARTMENTS.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {d.code} ({d.name})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>

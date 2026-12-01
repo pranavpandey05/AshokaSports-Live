@@ -462,6 +462,14 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
           matchState={matchData.match_state}
           winnerCode={matchData.winner_code}
           currentDetail={matchData.current_detail}
+          teamASquad={matchData.team_a_lineup.map((p) => ({
+            id: p.id,
+            name: p.full_name,
+          }))}
+          teamBSquad={matchData.team_b_lineup.map((p) => ({
+            id: p.id,
+            name: p.full_name,
+          }))}
         />
 
         {/* MVP & Match Result Summary */}

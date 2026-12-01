@@ -22,6 +22,8 @@ export interface SportScorecardProps {
   matchState?: unknown;
   winnerCode?: string | null;
   currentDetail?: string | null;
+  teamASquad?: { id: string; name: string; isCaptain?: boolean; isWicketkeeper?: boolean }[];
+  teamBSquad?: { id: string; name: string; isCaptain?: boolean; isWicketkeeper?: boolean }[];
 }
 
 export function SportScorecard({
@@ -39,6 +41,8 @@ export function SportScorecard({
   matchState,
   winnerCode,
   currentDetail,
+  teamASquad,
+  teamBSquad,
 }: SportScorecardProps) {
   const sportKey = normalizeSportKey(sportName);
   const isCompleted = status === "completed";
@@ -58,6 +62,8 @@ export function SportScorecard({
         teamBScore={teamBScore}
         totalOvers={totalOvers}
         matchState={matchState}
+        teamASquad={teamASquad}
+        teamBSquad={teamBSquad}
       />
     );
   }

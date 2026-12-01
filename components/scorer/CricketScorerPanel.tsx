@@ -18,7 +18,7 @@ import {
   CricketBreakStatus,
   applyCricketBall,
   switchCricketInnings,
-  swapCricketBattingOrder,
+  setCricketToss,
   swapStrikerAndNonStriker,
   undoCricketAction,
   formatOvers,
@@ -208,13 +208,24 @@ export function CricketScorerPanel({
     );
   };
 
-  const handleSwapOrder = () => {
-    if (isLocked) return;
-    const next = swapCricketBattingOrder(state);
-    const nextBatCode = getCricketActiveInnings(next).battingTeam === "A" ? teamACode : teamBCode;
+  const playStarted =
+    state.innings1.legalBalls > 0 ||
+    state.innings1.runs > 0 ||
+    state.innings2.legalBalls > 0 ||
+    state.innings2.runs > 0;
+
+  const activeTossWinner: "A" | "B" =
+    state.tossWinner ?? state.innings1.battingTeam;
+  const activeTossDecision: "bat" | "bowl" = state.tossDecision ?? "bat";
+
+  const handleTossChange = (winner: "A" | "B", decision: "bat" | "bowl") => {
+    if (isLocked || playStarted) return;
+    const next = setCricketToss(state, winner, decision);
+    const winCode = winner === "A" ? teamACode : teamBCode;
+    const batCode = next.innings1.battingTeam === "A" ? teamACode : teamBCode;
     onChangeState(
       next,
-      `Batting order updated: ${nextBatCode} batting in Innings ${next.currentInnings}`
+      `Toss: ${winCode} elected to ${decision} first (${batCode} batting first)`
     );
   };
 
@@ -271,14 +282,39 @@ export function CricketScorerPanel({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSwapOrder}
-            className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E8F0] hover:bg-slate-50 text-xs font-bold text-[#0F172A] flex items-center gap-1.5 shadow-2xs"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-[#1E3A8A]" />
-            <span>Swap Batting First</span>
-          </button>
+          {/* Toss Win + Bat First / Bowl First */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E2E8F0] rounded-lg px-2 py-1">
+            <span className="text-[11px] font-bold text-[#475569]">Toss:</span>
+            <select
+              disabled={isLocked || playStarted}
+              value={activeTossWinner}
+              onChange={(e) =>
+                handleTossChange(e.target.value as "A" | "B", activeTossDecision)
+              }
+              aria-label="Toss Winner"
+              className="h-6 px-1.5 rounded bg-slate-50 border border-[#E2E8F0] text-[11px] font-extrabold text-[#0F172A] disabled:opacity-60"
+            >
+              <option value="A">{teamACode}</option>
+              <option value="B">{teamBCode}</option>
+            </select>
+            <div className="inline-flex rounded bg-slate-100 p-0.5">
+              {(["bat", "bowl"] as const).map((dec) => (
+                <button
+                  key={dec}
+                  type="button"
+                  disabled={isLocked || playStarted}
+                  onClick={() => handleTossChange(activeTossWinner, dec)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-extrabold transition-colors disabled:opacity-60 ${
+                    activeTossDecision === dec
+                      ? "bg-[#1E3A8A] text-white"
+                      : "text-slate-600 hover:text-[#0F172A]"
+                  }`}
+                >
+                  {dec === "bat" ? "Bat First" : "Bowl First"}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="inline-flex p-1 bg-white border border-[#E2E8F0] rounded-lg">
             <button
