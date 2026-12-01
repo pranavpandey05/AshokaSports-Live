@@ -26,16 +26,21 @@ import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import SupabaseStatusBanner from "@/components/SupabaseStatusBanner";
 import { CricketScorerPanel } from "@/components/scorer/CricketScorerPanel";
 import { KabaddiScorerPanel } from "@/components/scorer/KabaddiScorerPanel";
+import { FootballScorerPanel } from "@/components/scorer/FootballScorerPanel";
 import { CricketScorecard } from "@/components/CricketScorecard";
 import { KabaddiScorecard } from "@/components/KabaddiScorecard";
+import { FootballScorecard } from "@/components/FootballScorecard";
 import {
   CricketMatchState,
   KabaddiMatchState,
+  FootballMatchState,
   normalizeSportKey,
   parseCricketState,
   parseKabaddiState,
+  parseFootballState,
   mergeCricketRosters,
   getCricketDisplayScores,
+  getFootballDisplayScores,
   isMissingMatchColumnError,
 } from "@/lib/scoring/sportState";
 
@@ -653,6 +658,41 @@ export default function ScorerPage() {
     );
   };
 
+  // Football structured state update
+  const handleFootballStateChange = async (nextState: FootballMatchState, actionDetail: string) => {
+    if (!activeMatch) return;
+    const { teamAScore, teamBScore } = getFootballDisplayScores(nextState);
+
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id === activeMatch.id
+          ? {
+              ...m,
+              team_a_score: teamAScore,
+              team_b_score: teamBScore,
+              match_state: nextState,
+              current_detail: actionDetail,
+              status: m.status === "scheduled" ? "live" : m.status,
+            }
+          : m
+      )
+    );
+
+    const nextStatus = activeMatch.status === "scheduled" ? "live" : activeMatch.status;
+
+    await persistMatchUpdate(
+      activeMatch.id,
+      {
+        team_a_score: teamAScore,
+        team_b_score: teamBScore,
+        match_state: nextState,
+        status: nextStatus,
+        updated_at: new Date().toISOString(),
+      },
+      actionDetail
+    );
+  };
+
   // Toggle match live/scheduled status directly from Scorer
   const handleMatchStatusChange = async (newStatus: "scheduled" | "live") => {
     if (!activeMatch) return;
@@ -1177,6 +1217,49 @@ export default function ScorerPage() {
             );
           }
 
+          if (sportKey === "football") {
+            const footballState = parseFootballState(
+              activeMatch.match_state,
+              activeMatch.team_a_score,
+              activeMatch.team_b_score
+            );
+            return (
+              <div className="space-y-8">
+                <FootballScorerPanel
+                  teamACode={activeMatch.team_a_code}
+                  teamAName={activeMatch.team_a_name}
+                  teamAColor={activeMatch.team_a_color}
+                  teamBCode={activeMatch.team_b_code}
+                  teamBName={activeMatch.team_b_name}
+                  teamBColor={activeMatch.team_b_color}
+                  teamAPlayers={currentTeamAPlayers}
+                  teamBPlayers={currentTeamBPlayers}
+                  matchStatus={activeMatch.status}
+                  state={footballState}
+                  isLocked={activeMatch.is_locked && !isSuperAdmin}
+                  onChangeState={handleFootballStateChange}
+                  onChangeStatus={handleMatchStatusChange}
+                />
+
+                <div className="pt-6 border-t border-slate-200 space-y-3">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#1E3A8A]">
+                    Live Public Football Scorecard Preview (Synced Real-Time)
+                  </div>
+                  <FootballScorecard
+                    status={activeMatch.status}
+                    teamACode={activeMatch.team_a_code}
+                    teamAName={activeMatch.team_a_name}
+                    teamAColor={activeMatch.team_a_color}
+                    teamBCode={activeMatch.team_b_code}
+                    teamBName={activeMatch.team_b_name}
+                    teamBColor={activeMatch.team_b_color}
+                    matchState={footballState}
+                  />
+                </div>
+              </div>
+            );
+          }
+
           return (
             <div className="space-y-4">
               {/* Quick Live Status Switch */}
@@ -1242,37 +1325,18 @@ export default function ScorerPage() {
                       Daylight Fast Scoring:
                     </div>
                     <div className="grid grid-cols-3 gap-2">
-                      {sportKey === "football" ? (
-                        <>
-                          <button
-                            onClick={() => handleScoreButton("A", "Goal")}
-                            className="col-span-2 h-14 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-base font-extrabold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            +1 Goal
-                          </button>
-                          <button
-                            onClick={() => handleScoreButton("A", "Yellow Card")}
-                            className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 text-xs font-bold text-amber-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            Yellow Card
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            onClick={() => handleScoreButton("A", "+1 Point")}
-                            className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            +1 Point
-                          </button>
-                          <button
-                            onClick={() => handleScoreButton("A", "Set Won")}
-                            className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            Set Won
-                          </button>
-                        </>
-                      )}
+                      <button
+                        onClick={() => handleScoreButton("A", "+1 Point")}
+                        className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
+                      >
+                        +1 Point
+                      </button>
+                      <button
+                        onClick={() => handleScoreButton("A", "Set Won")}
+                        className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
+                      >
+                        Set Won
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -1314,37 +1378,18 @@ export default function ScorerPage() {
                       Daylight Fast Scoring:
                     </div>
                     <div className="grid grid-cols-3 gap-2">
-                      {sportKey === "football" ? (
-                        <>
-                          <button
-                            onClick={() => handleScoreButton("B", "Goal")}
-                            className="col-span-2 h-14 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-base font-extrabold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            +1 Goal
-                          </button>
-                          <button
-                            onClick={() => handleScoreButton("B", "Yellow Card")}
-                            className="h-14 rounded-xl bg-amber-50 border-2 border-amber-300 text-xs font-bold text-amber-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            Yellow Card
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            onClick={() => handleScoreButton("B", "+1 Point")}
-                            className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            +1 Point
-                          </button>
-                          <button
-                            onClick={() => handleScoreButton("B", "Set Won")}
-                            className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
-                          >
-                            Set Won
-                          </button>
-                        </>
-                      )}
+                      <button
+                        onClick={() => handleScoreButton("B", "+1 Point")}
+                        className="col-span-2 h-14 rounded-xl bg-blue-50 border-2 border-blue-400 text-base font-extrabold text-blue-800 shadow-xs active:scale-95 transition-all"
+                      >
+                        +1 Point
+                      </button>
+                      <button
+                        onClick={() => handleScoreButton("B", "Set Won")}
+                        className="h-14 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-xs font-bold text-emerald-800 shadow-xs active:scale-95 transition-all"
+                      >
+                        Set Won
+                      </button>
                     </div>
                   </div>
                 </div>

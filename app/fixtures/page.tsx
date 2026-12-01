@@ -28,6 +28,7 @@ import {
   isMissingMatchColumnError,
   normalizeSportKey,
   parseCricketState,
+  parseFootballState,
   formatOvers,
   getCricketActiveInnings,
   getCurrentOverEvents,
@@ -951,6 +952,43 @@ export default function FixturesPage() {
                       })()}
                     </div>
                   )}
+
+                  {/* Football: Goal Scorers & Penalty Shootout (Live & Completed) */}
+                  {normalizeSportKey(match.sport_name) === "football" && (() => {
+                    const fb = parseFootballState(match.match_state, match.team_a_score, match.team_b_score);
+                    const hasPenalties = fb.penaltyActive || fb.penaltyKicks.length > 0;
+                    if (fb.goals.length === 0 && !hasPenalties) return null;
+                    const goalsA = fb.goals.filter((g) => g.team === "A");
+                    const goalsB = fb.goals.filter((g) => g.team === "B");
+                    return (
+                      <div className="text-[11px] text-[#475569] space-y-1">
+                        {hasPenalties && (
+                          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold border border-amber-200">
+                            <span>Penalty Shootout:</span>
+                            <span className="font-mono">
+                              {match.team_a_code} {fb.teamAPenalties} – {fb.teamBPenalties} {match.team_b_code}
+                            </span>
+                          </div>
+                        )}
+                        {fb.goals.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                            {goalsA.length > 0 && (
+                              <span>
+                                <strong className="text-[#0F172A]">{match.team_a_code}:</strong>{" "}
+                                {goalsA.map((g) => `${g.playerName} (${g.minute ? `${g.minute}'` : `H${g.half}`})`).join(", ")}
+                              </span>
+                            )}
+                            {goalsB.length > 0 && (
+                              <span>
+                                <strong className="text-[#0F172A]">{match.team_b_code}:</strong>{" "}
+                                {goalsB.map((g) => `${g.playerName} (${g.minute ? `${g.minute}'` : `H${g.half}`})`).join(", ")}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Match Center & Admin Remove Action */}
                   <div className="self-end sm:self-center flex items-center gap-2 shrink-0">

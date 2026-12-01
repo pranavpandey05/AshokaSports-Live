@@ -225,7 +225,52 @@ export interface GenericSportState {
   events: GenericSportEvent[];
 }
 
-export type AnyMatchState = CricketMatchState | KabaddiMatchState | GenericSportState;
+export interface FootballGoalEvent {
+  id: string;
+  team: "A" | "B";
+  playerName: string;
+  half: 1 | 2;
+  minute?: number | null;
+  timestamp: string;
+}
+
+export interface FootballPenaltyKick {
+  id: string;
+  team: "A" | "B";
+  playerName?: string | null;
+  scored: boolean;
+  timestamp: string;
+}
+
+export interface FootballSnapshot {
+  currentHalf: 1 | 2;
+  teamAGoals: number;
+  teamBGoals: number;
+  goals: FootballGoalEvent[];
+  penaltyActive: boolean;
+  teamAPenalties: number;
+  teamBPenalties: number;
+  penaltyKicks: FootballPenaltyKick[];
+}
+
+export interface FootballMatchState {
+  sport: "football";
+  currentHalf: 1 | 2;
+  teamAGoals: number;
+  teamBGoals: number;
+  goals: FootballGoalEvent[];
+  penaltyActive: boolean;
+  teamAPenalties: number;
+  teamBPenalties: number;
+  penaltyKicks: FootballPenaltyKick[];
+  history: FootballSnapshot[];
+}
+
+export type AnyMatchState =
+  | CricketMatchState
+  | KabaddiMatchState
+  | FootballMatchState
+  | GenericSportState;
 
 const MAX_EVENTS = 60;
 const MAX_HISTORY = 40;
@@ -1824,7 +1869,185 @@ export function undoKabaddiAction(state: KabaddiMatchState): KabaddiMatchState {
 }
 
 // ==============================================================================
-// GENERIC SPORT EVENT STATE (Football / Volleyball / Others)
+// FOOTBALL ENGINE (Goals, Goal Scorers, Edit Score, Undo & Penalty Shootout)
+// ==============================================================================
+
+export function createInitialFootballState(
+  teamAGoals: number = 0,
+  teamBGoals: number = 0
+): FootballMatchState {
+  return {
+    sport: "football",
+    currentHalf: 1,
+    teamAGoals: Math.max(0, teamAGoals),
+    teamBGoals: Math.max(0, teamBGoals),
+    goals: [],
+    penaltyActive: false,
+    teamAPenalties: 0,
+    teamBPenalties: 0,
+    penaltyKicks: [],
+    history: [],
+  };
+}
+
+export function parseFootballState(
+  rawState: unknown,
+  teamAScore?: string | number | null,
+  teamBScore?: string | number | null
+): FootballMatchState {
+  const obj = rawState && typeof rawState === "object" ? (rawState as any) : null;
+  if (obj && obj.sport === "football") {
+    return {
+      sport: "football",
+      currentHalf: obj.currentHalf === 2 ? 2 : 1,
+      teamAGoals: Math.max(0, Number(obj.teamAGoals) || 0),
+      teamBGoals: Math.max(0, Number(obj.teamBGoals) || 0),
+      goals: Array.isArray(obj.goals) ? obj.goals : [],
+      penaltyActive: Boolean(obj.penaltyActive),
+      teamAPenalties: Math.max(0, Number(obj.teamAPenalties) || 0),
+      teamBPenalties: Math.max(0, Number(obj.teamBPenalties) || 0),
+      penaltyKicks: Array.isArray(obj.penaltyKicks) ? obj.penaltyKicks : [],
+      history: Array.isArray(obj.history) ? obj.history : [],
+    };
+  }
+  const aGoals = parseInt(String(teamAScore ?? "0").split("(")[0].trim(), 10) || 0;
+  const bGoals = parseInt(String(teamBScore ?? "0").split("(")[0].trim(), 10) || 0;
+  return createInitialFootballState(aGoals, bGoals);
+}
+
+function pushFootballSnapshot(state: FootballMatchState): FootballSnapshot[] {
+  const snap: FootballSnapshot = {
+    currentHalf: state.currentHalf,
+    teamAGoals: state.teamAGoals,
+    teamBGoals: state.teamBGoals,
+    goals: [...state.goals],
+    penaltyActive: state.penaltyActive,
+    teamAPenalties: state.teamAPenalties,
+    teamBPenalties: state.teamBPenalties,
+    penaltyKicks: [...state.penaltyKicks],
+  };
+  return [...state.history, snap].slice(-MAX_HISTORY);
+}
+
+export function applyFootballGoal(
+  state: FootballMatchState,
+  team: "A" | "B",
+  playerName: string,
+  minute?: number | null
+): FootballMatchState {
+  const cleanName = playerName.trim() || `Team ${team} Player`;
+  const cleanMin =
+    minute !== undefined && minute !== null && Number.isFinite(Number(minute)) && Number(minute) > 0
+      ? Math.round(Number(minute))
+      : null;
+
+  const goal: FootballGoalEvent = {
+    id: `fb-goal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team,
+    playerName: cleanName,
+    half: state.currentHalf,
+    minute: cleanMin,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    teamAGoals: team === "A" ? state.teamAGoals + 1 : state.teamAGoals,
+    teamBGoals: team === "B" ? state.teamBGoals + 1 : state.teamBGoals,
+    goals: [goal, ...state.goals].slice(0, MAX_EVENTS),
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function setFootballScoreManual(
+  state: FootballMatchState,
+  team: "A" | "B",
+  goals: number
+): FootballMatchState {
+  const safe = Math.max(0, Math.round(Number(goals) || 0));
+  return {
+    ...state,
+    teamAGoals: team === "A" ? safe : state.teamAGoals,
+    teamBGoals: team === "B" ? safe : state.teamBGoals,
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function setFootballHalf(
+  state: FootballMatchState,
+  half: 1 | 2
+): FootballMatchState {
+  if (state.currentHalf === half) return state;
+  return {
+    ...state,
+    currentHalf: half,
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function toggleFootballPenaltyShootout(
+  state: FootballMatchState,
+  active: boolean
+): FootballMatchState {
+  if (state.penaltyActive === active) return state;
+  return {
+    ...state,
+    penaltyActive: active,
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function applyFootballPenaltyKick(
+  state: FootballMatchState,
+  team: "A" | "B",
+  scored: boolean,
+  playerName?: string | null
+): FootballMatchState {
+  const kick: FootballPenaltyKick = {
+    id: `fb-pen-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    team,
+    playerName: playerName?.trim() || null,
+    scored,
+    timestamp: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    penaltyActive: true,
+    teamAPenalties:
+      team === "A" && scored ? state.teamAPenalties + 1 : state.teamAPenalties,
+    teamBPenalties:
+      team === "B" && scored ? state.teamBPenalties + 1 : state.teamBPenalties,
+    penaltyKicks: [...state.penaltyKicks, kick].slice(-40),
+    history: pushFootballSnapshot(state),
+  };
+}
+
+export function undoFootballAction(state: FootballMatchState): FootballMatchState {
+  if (!state.history || state.history.length === 0) return state;
+  const prev = state.history[state.history.length - 1];
+  return {
+    ...state,
+    ...prev,
+    goals: [...prev.goals],
+    penaltyKicks: [...prev.penaltyKicks],
+    history: state.history.slice(0, -1),
+  };
+}
+
+export function getFootballDisplayScores(state: FootballMatchState): {
+  teamAScore: string;
+  teamBScore: string;
+} {
+  const hasPens = state.penaltyActive || state.penaltyKicks.length > 0;
+  return {
+    teamAScore: hasPens ? `${state.teamAGoals} (${state.teamAPenalties})` : String(state.teamAGoals),
+    teamBScore: hasPens ? `${state.teamBGoals} (${state.teamBPenalties})` : String(state.teamBGoals),
+  };
+}
+
+// ==============================================================================
+// GENERIC SPORT EVENT STATE (Volleyball / Others)
 // ==============================================================================
 
 export function parseGenericState(rawState: unknown): GenericSportState {
@@ -1868,6 +2091,19 @@ export function getMatchSummaryDetail(
     return `Half ${kState.currentHalf} • Mat ${kState.teamAOnMat}-${kState.teamBOnMat}${
       lastEv ? ` • ${lastEv}` : ""
     }`;
+  }
+  if (sportKey === "football") {
+    const fState = parseFootballState(matchState, teamAScore, teamBScore);
+    if (fState.penaltyActive || fState.penaltyKicks.length > 0) {
+      return `Pens ${fState.teamAPenalties}-${fState.teamBPenalties}`;
+    }
+    if (fState.goals.length > 0) {
+      const last = fState.goals[0];
+      return `Half ${fState.currentHalf} • ${last.playerName}${last.minute ? ` ${last.minute}'` : ""}`;
+    }
+    if (status === "live") {
+      return `Half ${fState.currentHalf} • Live`;
+    }
   }
   return undefined;
 }

@@ -2,9 +2,10 @@
 
 import React from "react";
 import { Activity } from "lucide-react";
-import { normalizeSportKey, parseKabaddiState } from "@/lib/scoring/sportState";
+import { normalizeSportKey, parseFootballState, parseKabaddiState } from "@/lib/scoring/sportState";
 import { CricketScorecard } from "@/components/CricketScorecard";
 import { KabaddiScorecard } from "@/components/KabaddiScorecard";
+import { FootballScorecard } from "@/components/FootballScorecard";
 
 export interface SportScorecardProps {
   sportName: string;
@@ -73,6 +74,23 @@ export function SportScorecard({
         teamBName={teamBName}
         teamBColor={teamBColor}
         matchState={kState}
+      />
+    );
+  }
+
+  if (sportKey === "football") {
+    const fState = parseFootballState(matchState, teamAScore, teamBScore);
+    return (
+      <FootballScorecard
+        status={status}
+        teamACode={teamACode}
+        teamAName={teamAName}
+        teamAColor={teamAColor}
+        teamBCode={teamBCode}
+        teamBName={teamBName}
+        teamBColor={teamBColor}
+        matchState={fState}
+        winnerCode={winnerCode}
       />
     );
   }
