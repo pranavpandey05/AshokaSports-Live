@@ -38,6 +38,7 @@ import {
   parseCricketState,
   parseKabaddiState,
   parseFootballState,
+  computeCricketMatchOutcome,
   computeFootballShootoutStatus,
   mergeCricketRosters,
   getCricketDisplayScores,
@@ -520,6 +521,8 @@ export default function ScorerPage() {
       team_b_score: payload.team_b_score,
       match_state: payload.match_state,
       status: payload.status,
+      result_note: payload.result_note,
+      winner_code: payload.winner_code,
       updated_at: payload.updated_at || new Date().toISOString(),
     };
     try {
@@ -561,13 +564,14 @@ export default function ScorerPage() {
     }
 
     try {
+      const { winner_code: _wc, ...dbPayload } = payload;
       let { error } = await (supabase as any)
         .from("matches")
-        .update(payload)
+        .update(dbPayload)
         .eq("id", matchId);
 
       if (error && isMissingMatchColumnError(error)) {
-        const { match_state: _ms, total_overs: _to, ...corePayload } = payload;
+        const { match_state: _ms, total_overs: _to, ...corePayload } = dbPayload;
         const fallbackRes = await (supabase as any)
           .from("matches")
           .update(corePayload)
@@ -592,6 +596,22 @@ export default function ScorerPage() {
   const handleCricketStateChange = async (nextState: CricketMatchState, actionDetail: string) => {
     if (!activeMatch) return;
     const { teamAScore, teamBScore } = getCricketDisplayScores(nextState);
+    const outcome = computeCricketMatchOutcome(
+      nextState,
+      activeMatch.team_a_code,
+      activeMatch.team_b_code
+    );
+    const isDecided =
+      outcome.isFinished && (!outcome.isTie || Boolean(outcome.superOverWinnerCode));
+    const resolvedStatus: "live" | "completed" = isDecided ? "completed" : "live";
+    const resolvedWinnerId = isDecided
+      ? outcome.winner === "A"
+        ? activeMatch.team_a_id
+        : outcome.winner === "B"
+        ? activeMatch.team_b_id
+        : null
+      : null;
+    const resolvedResultNote = isDecided ? outcome.resultText : null;
 
     setMatches((prev) =>
       prev.map((m) =>
@@ -602,8 +622,8 @@ export default function ScorerPage() {
               team_b_score: teamBScore,
               total_overs: nextState.totalOvers,
               match_state: nextState,
-              current_detail: actionDetail,
-              status: "live",
+              current_detail: resolvedResultNote || actionDetail,
+              status: resolvedStatus,
             }
           : m
       )
@@ -616,10 +636,13 @@ export default function ScorerPage() {
         team_b_score: teamBScore,
         total_overs: nextState.totalOvers,
         match_state: nextState,
-        status: "live",
+        status: resolvedStatus,
+        winner_id: resolvedWinnerId,
+        result_note: resolvedResultNote,
+        winner_code: isDecided ? outcome.winnerCode : null,
         updated_at: new Date().toISOString(),
       },
-      actionDetail
+      resolvedResultNote || actionDetail
     );
   };
 

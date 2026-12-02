@@ -29,7 +29,9 @@ import {
   normalizeSportKey,
   parseCricketState,
   parseFootballState,
+  computeCricketMatchOutcome,
   computeFootballShootoutStatus,
+  computeCRR,
   formatOvers,
   getCricketActiveInnings,
   getCurrentOverEvents,
@@ -930,9 +932,36 @@ export default function FixturesPage() {
                         const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
                         const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
                         const overBalls = getCurrentOverEvents(activeInn);
-                        if (!striker && !bowler && overBalls.length === 0) return null;
+                        const outcome = computeCricketMatchOutcome(
+                          cState,
+                          match.team_a_code,
+                          match.team_b_code
+                        );
+                        const maxBalls = Math.max(6, cState.totalOvers * 6);
+                        const ballsRem = Math.max(0, maxBalls - activeInn.legalBalls);
+                        const runsNeed =
+                          cState.currentInnings === 2 && cState.targetRuns !== null
+                            ? Math.max(0, cState.targetRuns - activeInn.runs)
+                            : null;
+                        const crr = computeCRR(activeInn.runs, Math.min(activeInn.legalBalls, maxBalls));
+                        const rrr =
+                          runsNeed !== null && ballsRem > 0
+                            ? ((runsNeed * 6) / ballsRem).toFixed(2)
+                            : null;
+                        if (!striker && !bowler && overBalls.length === 0 && runsNeed === null && !outcome.isFinished) return null;
                         return (
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                          <div className="space-y-1">
+                            {cState.currentInnings === 2 && runsNeed !== null && !outcome.isFinished && (
+                              <div className="text-[11px] font-bold text-[#1E3A8A]">
+                                Target {cState.targetRuns} • Need {runsNeed} in {ballsRem}b ({formatOvers(ballsRem)} ov) • CRR {crr} • RRR {rrr ?? "—"}
+                              </div>
+                            )}
+                            {outcome.isFinished && (
+                              <div className="text-[11px] font-extrabold text-emerald-800">
+                                🏆 {outcome.resultText}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
                             {striker && (
                               <span className="text-[#0F172A] font-semibold">
                                 {formatPlayerTagName(striker.name, striker.isCaptain, striker.isWicketkeeper)}* {striker.runs}({striker.balls})
@@ -948,6 +977,7 @@ export default function FixturesPage() {
                                 • {bowler.name} {bowler.wickets}-{bowler.runsConceded} ({formatOvers(bowler.legalBalls)})
                               </span>
                             )}
+                            </div>
                           </div>
                         );
                       })()}

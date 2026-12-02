@@ -290,6 +290,8 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
               team_b_score: patch.team_b_score ?? prev.team_b_score,
               match_state: patch.match_state !== undefined ? patch.match_state : prev.match_state,
               status: patch.status ?? prev.status,
+              result_note: patch.result_note !== undefined ? patch.result_note : prev.result_note,
+              winner_code: patch.winner_code !== undefined ? patch.winner_code : prev.winner_code,
             }
           : prev
       );

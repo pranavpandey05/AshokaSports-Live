@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Clock, Target, MessageSquare } from "lucide-react";
+import { Clock, Target, MessageSquare, Trophy } from "lucide-react";
 import {
   parseCricketState,
+  computeCricketMatchOutcome,
   formatOvers,
   computeCRR,
   computeStrikeRate,
@@ -98,6 +99,7 @@ export function CricketScorecard({
     cState.innings2.wickets === 0;
   const isAYetToBat = cState.innings2.battingTeam === "A" && isInn2YetToBat;
   const isBYetToBat = cState.innings2.battingTeam === "B" && isInn2YetToBat;
+  const outcome = computeCricketMatchOutcome(cState, teamACode, teamBCode);
 
   return (
     <div className="space-y-5">
@@ -223,7 +225,7 @@ export function CricketScorecard({
         </div>
 
         {/* Target / Chasing Strip */}
-        {cState.currentInnings === 2 && cState.targetRuns !== null && (
+        {cState.currentInnings === 2 && cState.targetRuns !== null && !outcome.isFinished && (
           <div className="p-2.5 px-3.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-extrabold text-amber-950">
               <Target className="w-3.5 h-3.5 text-amber-700" />
@@ -232,10 +234,26 @@ export function CricketScorecard({
             <span className="font-semibold text-amber-900">
               {runsNeeded === 0
                 ? `${activeBatCode} reached the target!`
-                : `${activeBatCode} need ${runsNeeded} run${runsNeeded === 1 ? "" : "s"} in ${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"}${
-                    requiredRunRate ? ` (RRR ${requiredRunRate})` : ""
-                  }`}
+                : `${activeBatCode} need ${runsNeeded} run${runsNeeded === 1 ? "" : "s"} in ${ballsRemaining} ball${ballsRemaining === 1 ? "" : "s"} (${formatOvers(ballsRemaining)} ov rem) • RRR ${requiredRunRate ?? "—"}`}
             </span>
+          </div>
+        )}
+
+        {/* Automatic Match Result & Super Over Banner */}
+        {outcome.isFinished && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-emerald-950">
+            <span className="inline-flex items-center gap-1.5">
+              <Trophy className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{outcome.resultText}</span>
+            </span>
+            {cState.superOver?.active && (
+              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white border border-emerald-200 text-[#0F172A]">
+                SO: {cState.superOver.innings1.battingTeam === "A" ? teamACode : teamBCode}{" "}
+                {cState.superOver.innings1.runs}/{cState.superOver.innings1.wickets} vs{" "}
+                {cState.superOver.innings2.battingTeam === "A" ? teamACode : teamBCode}{" "}
+                {cState.superOver.innings2.runs}/{cState.superOver.innings2.wickets}
+              </span>
+            )}
           </div>
         )}
 

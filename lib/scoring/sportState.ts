@@ -116,12 +116,29 @@ export interface CricketInningsState {
 
 export type CricketBreakStatus = "none" | "innings_break" | "drinks_break";
 
+export interface CricketSuperOverInnings {
+  battingTeam: "A" | "B";
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  events: string[];
+}
+
+export interface CricketSuperOverState {
+  active: boolean;
+  currentInnings: 1 | 2;
+  targetRuns: number | null;
+  innings1: CricketSuperOverInnings;
+  innings2: CricketSuperOverInnings;
+}
+
 export interface CricketSnapshot {
   currentInnings: 1 | 2;
   targetRuns: number | null;
   breakStatus?: CricketBreakStatus;
   tossWinner?: "A" | "B" | null;
   tossDecision?: "bat" | "bowl" | null;
+  superOver?: CricketSuperOverState | null;
   teamARoster: CricketRosterPlayer[];
   teamBRoster: CricketRosterPlayer[];
   innings1: CricketInningsState;
@@ -136,6 +153,7 @@ export interface CricketMatchState {
   breakStatus?: CricketBreakStatus;
   tossWinner?: "A" | "B" | null;
   tossDecision?: "bat" | "bowl" | null;
+  superOver?: CricketSuperOverState | null;
   teamARoster: CricketRosterPlayer[];
   teamBRoster: CricketRosterPlayer[];
   innings1: CricketInningsState;
@@ -510,6 +528,29 @@ export function parseCricketState(
           : "none",
       tossWinner: obj.tossWinner === "A" || obj.tossWinner === "B" ? obj.tossWinner : null,
       tossDecision: obj.tossDecision === "bat" || obj.tossDecision === "bowl" ? obj.tossDecision : null,
+      superOver:
+        obj.superOver && typeof obj.superOver === "object"
+          ? {
+              active: Boolean(obj.superOver.active),
+              currentInnings: obj.superOver.currentInnings === 2 ? 2 : 1,
+              targetRuns:
+                typeof obj.superOver.targetRuns === "number" ? obj.superOver.targetRuns : null,
+              innings1: {
+                battingTeam: obj.superOver.innings1?.battingTeam === "A" ? "A" : "B",
+                runs: Math.max(0, Number(obj.superOver.innings1?.runs) || 0),
+                wickets: Math.min(2, Math.max(0, Number(obj.superOver.innings1?.wickets) || 0)),
+                legalBalls: Math.min(6, Math.max(0, Number(obj.superOver.innings1?.legalBalls) || 0)),
+                events: Array.isArray(obj.superOver.innings1?.events) ? obj.superOver.innings1.events : [],
+              },
+              innings2: {
+                battingTeam: obj.superOver.innings2?.battingTeam === "B" ? "B" : "A",
+                runs: Math.max(0, Number(obj.superOver.innings2?.runs) || 0),
+                wickets: Math.min(2, Math.max(0, Number(obj.superOver.innings2?.wickets) || 0)),
+                legalBalls: Math.min(6, Math.max(0, Number(obj.superOver.innings2?.legalBalls) || 0)),
+                events: Array.isArray(obj.superOver.innings2?.events) ? obj.superOver.innings2.events : [],
+              },
+            }
+          : null,
       teamARoster: Array.isArray(obj.teamARoster) ? obj.teamARoster : [],
       teamBRoster: Array.isArray(obj.teamBRoster) ? obj.teamBRoster : [],
       innings1: hydrateInnings(obj.innings1, "A", maxBalls),
@@ -532,6 +573,17 @@ export function parseCricketState(
   return base;
 }
 
+function cloneSuperOver(so?: CricketSuperOverState | null): CricketSuperOverState | null {
+  if (!so) return null;
+  return {
+    active: so.active,
+    currentInnings: so.currentInnings,
+    targetRuns: so.targetRuns,
+    innings1: { ...so.innings1, events: [...so.innings1.events] },
+    innings2: { ...so.innings2, events: [...so.innings2.events] },
+  };
+}
+
 function pushCricketSnapshot(state: CricketMatchState): CricketSnapshot[] {
   const snap: CricketSnapshot = {
     currentInnings: state.currentInnings,
@@ -539,6 +591,7 @@ function pushCricketSnapshot(state: CricketMatchState): CricketSnapshot[] {
     breakStatus: state.breakStatus || "none",
     tossWinner: state.tossWinner ?? null,
     tossDecision: state.tossDecision ?? null,
+    superOver: cloneSuperOver(state.superOver),
     teamARoster: cloneRoster(state.teamARoster),
     teamBRoster: cloneRoster(state.teamBRoster),
     innings1: cloneInnings(state.innings1),
@@ -914,8 +967,11 @@ export function applyCricketBall(
   const current = cloneInnings(state[activeKey]);
   const maxBalls = Math.max(6, state.totalOvers * 6);
 
-  // Enforce match overs cap & 10-wicket innings limit
+  // Enforce match overs cap, 10-wicket innings limit, and 2nd innings target completion
   if (current.wickets >= 10 || current.legalBalls >= maxBalls) {
+    return state;
+  }
+  if (state.currentInnings === 2 && state.targetRuns !== null && current.runs >= state.targetRuns) {
     return state;
   }
 
@@ -1170,9 +1226,13 @@ export function applyCricketBall(
 
   current.events = [event, ...current.events].slice(0, MAX_EVENTS);
 
+  const firstInningsFinished =
+    state.currentInnings === 1 && (current.wickets >= 10 || current.legalBalls >= maxBalls);
+
   return {
     ...state,
-    breakStatus: "none",
+    breakStatus: firstInningsFinished ? "innings_break" : "none",
+    targetRuns: firstInningsFinished ? current.runs + 1 : state.targetRuns,
     [activeKey]: current,
     history: pushCricketSnapshot(state),
   };
@@ -1296,6 +1356,7 @@ export function undoCricketAction(state: CricketMatchState): CricketMatchState {
     breakStatus: prev.breakStatus || "none",
     tossWinner: prev.tossWinner !== undefined ? prev.tossWinner : state.tossWinner ?? null,
     tossDecision: prev.tossDecision !== undefined ? prev.tossDecision : state.tossDecision ?? null,
+    superOver: prev.superOver !== undefined ? cloneSuperOver(prev.superOver) : state.superOver ?? null,
     teamARoster: cloneRoster(prev.teamARoster || state.teamARoster),
     teamBRoster: cloneRoster(prev.teamBRoster || state.teamBRoster),
     innings1: cloneInnings(prev.innings1),
@@ -1363,6 +1424,209 @@ export function getCricketDisplayScores(state: CricketMatchState): {
       : `1st Inn • ${oversDisplay}/${state.totalOvers} ov • CRR ${crr}${breakTag}`;
 
   return { teamAScore, teamBScore, activeInnings, crr, oversDisplay, summaryText };
+}
+
+export function computeCricketMatchOutcome(
+  state: CricketMatchState,
+  teamACode: string,
+  teamBCode: string
+): {
+  isFinished: boolean;
+  isTie: boolean;
+  winner: "A" | "B" | null;
+  winnerCode: string | null;
+  resultText: string | null;
+  superOverWinner: "A" | "B" | null;
+  superOverWinnerCode: string | null;
+  superOverResultText: string | null;
+} {
+  const maxBalls = Math.max(6, state.totalOvers * 6);
+  const inn1 = state.innings1;
+  const inn2 = state.innings2;
+  const target = state.targetRuns ?? inn1.runs + 1;
+
+  const inn1Code = inn1.battingTeam === "A" ? teamACode : teamBCode;
+  const inn2Code = inn2.battingTeam === "A" ? teamACode : teamBCode;
+
+  // Check Super Over outcome if active
+  let superOverWinner: "A" | "B" | null = null;
+  let superOverWinnerCode: string | null = null;
+  let superOverResultText: string | null = null;
+
+  if (state.superOver?.active) {
+    const so = state.superOver;
+    const so1Code = so.innings1.battingTeam === "A" ? teamACode : teamBCode;
+    const so2Code = so.innings2.battingTeam === "A" ? teamACode : teamBCode;
+    const soTarget = so.targetRuns ?? so.innings1.runs + 1;
+    const so2Done =
+      so.currentInnings === 2 &&
+      (so.innings2.runs >= soTarget || so.innings2.wickets >= 2 || so.innings2.legalBalls >= 6);
+
+    if (so2Done) {
+      if (so.innings2.runs >= soTarget) {
+        superOverWinner = so.innings2.battingTeam;
+        superOverWinnerCode = so2Code;
+        superOverResultText = `${so2Code} won Super Over (${so.innings2.runs}/${so.innings2.wickets} vs ${so.innings1.runs}/${so.innings1.wickets})`;
+      } else if (so.innings2.runs < so.innings1.runs) {
+        superOverWinner = so.innings1.battingTeam;
+        superOverWinnerCode = so1Code;
+        superOverResultText = `${so1Code} won Super Over (${so.innings1.runs}/${so.innings1.wickets} vs ${so.innings2.runs}/${so.innings2.wickets})`;
+      } else {
+        superOverResultText = `Super Over Tied (${so.innings1.runs}/${so.innings1.wickets} vs ${so.innings2.runs}/${so.innings2.wickets})`;
+      }
+    }
+  }
+
+  if (state.currentInnings !== 2) {
+    return {
+      isFinished: false,
+      isTie: false,
+      winner: null,
+      winnerCode: null,
+      resultText: null,
+      superOverWinner,
+      superOverWinnerCode,
+      superOverResultText,
+    };
+  }
+
+  const targetReached = inn2.runs >= target;
+  const inn2Ended = targetReached || inn2.wickets >= 10 || inn2.legalBalls >= maxBalls;
+
+  if (!inn2Ended) {
+    return {
+      isFinished: false,
+      isTie: false,
+      winner: null,
+      winnerCode: null,
+      resultText: null,
+      superOverWinner,
+      superOverWinnerCode,
+      superOverResultText,
+    };
+  }
+
+  if (targetReached) {
+    const wktsRem = Math.max(1, 10 - inn2.wickets);
+    return {
+      isFinished: true,
+      isTie: false,
+      winner: inn2.battingTeam,
+      winnerCode: inn2Code,
+      resultText: `${inn2Code} won by ${wktsRem} wicket${wktsRem === 1 ? "" : "s"}`,
+      superOverWinner,
+      superOverWinnerCode,
+      superOverResultText,
+    };
+  }
+
+  if (inn2.runs < inn1.runs) {
+    const runMargin = inn1.runs - inn2.runs;
+    return {
+      isFinished: true,
+      isTie: false,
+      winner: inn1.battingTeam,
+      winnerCode: inn1Code,
+      resultText: `${inn1Code} won by ${runMargin} run${runMargin === 1 ? "" : "s"}`,
+      superOverWinner,
+      superOverWinnerCode,
+      superOverResultText,
+    };
+  }
+
+  // Scores are tied
+  return {
+    isFinished: true,
+    isTie: true,
+    winner: superOverWinner,
+    winnerCode: superOverWinnerCode,
+    resultText: superOverResultText || `Match Tied (${inn1.runs}/${inn1.wickets} vs ${inn2.runs}/${inn2.wickets})`,
+    superOverWinner,
+    superOverWinnerCode,
+    superOverResultText,
+  };
+}
+
+export function startCricketSuperOver(state: CricketMatchState): CricketMatchState {
+  if (state.superOver?.active) return state;
+  const firstBat = state.innings2.battingTeam;
+  const secondBat = firstBat === "A" ? "B" : "A";
+  return {
+    ...state,
+    superOver: {
+      active: true,
+      currentInnings: 1,
+      targetRuns: null,
+      innings1: { battingTeam: firstBat, runs: 0, wickets: 0, legalBalls: 0, events: [] },
+      innings2: { battingTeam: secondBat, runs: 0, wickets: 0, legalBalls: 0, events: [] },
+    },
+    history: pushCricketSnapshot(state),
+  };
+}
+
+export function switchCricketSuperOverInnings(
+  state: CricketMatchState,
+  innings: 1 | 2
+): CricketMatchState {
+  if (!state.superOver) return state;
+  if (state.superOver.currentInnings === innings) return state;
+  const nextTarget =
+    innings === 2 ? state.superOver.innings1.runs + 1 : state.superOver.targetRuns;
+  return {
+    ...state,
+    superOver: {
+      ...cloneSuperOver(state.superOver)!,
+      currentInnings: innings,
+      targetRuns: nextTarget,
+    },
+    history: pushCricketSnapshot(state),
+  };
+}
+
+export function applyCricketSuperOverBall(
+  state: CricketMatchState,
+  kind: CricketBallKind,
+  extraRuns: number = 1
+): CricketMatchState {
+  if (!state.superOver?.active) return state;
+  const so = cloneSuperOver(state.superOver)!;
+  const key = so.currentInnings === 1 ? "innings1" : "innings2";
+  const inn = so[key];
+
+  if (inn.wickets >= 2 || inn.legalBalls >= 6) return state;
+  if (so.currentInnings === 2 && so.targetRuns !== null && inn.runs >= so.targetRuns) {
+    return state;
+  }
+
+  const isLegal = kind !== "WD" && kind !== "NB" && kind !== "P";
+  let runsAwarded = 0;
+  let label: string = kind;
+
+  if (kind === "0" || kind === "1" || kind === "2" || kind === "3" || kind === "4" || kind === "6") {
+    runsAwarded = Number(kind);
+  } else if (kind === "WD" || kind === "NB") {
+    runsAwarded = Math.max(1, extraRuns);
+    label = runsAwarded > 1 ? `${kind}+${runsAwarded - 1}` : kind;
+  } else if (kind === "B" || kind === "LB" || kind === "P") {
+    runsAwarded = Math.max(1, extraRuns);
+    label = runsAwarded > 1 ? `${runsAwarded}${kind}` : kind;
+  } else if (kind === "W") {
+    inn.wickets = Math.min(2, inn.wickets + 1);
+  }
+
+  inn.runs += runsAwarded;
+  if (isLegal) inn.legalBalls += 1;
+  inn.events = [...inn.events, label];
+
+  if (so.currentInnings === 1 && (inn.wickets >= 2 || inn.legalBalls >= 6)) {
+    so.targetRuns = inn.runs + 1;
+  }
+
+  return {
+    ...state,
+    superOver: so,
+    history: pushCricketSnapshot(state),
+  };
 }
 
 export function computeCricketWinProbability(

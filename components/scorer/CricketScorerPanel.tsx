@@ -10,6 +10,7 @@ import {
   Users,
   ShieldAlert,
   UserPlus,
+  Trophy,
 } from "lucide-react";
 import {
   CricketMatchState,
@@ -17,7 +18,11 @@ import {
   CricketDismissalType,
   CricketBreakStatus,
   applyCricketBall,
+  applyCricketSuperOverBall,
+  computeCricketMatchOutcome,
+  startCricketSuperOver,
   switchCricketInnings,
+  switchCricketSuperOverInnings,
   setCricketToss,
   swapStrikerAndNonStriker,
   undoCricketAction,
@@ -92,7 +97,13 @@ export function CricketScorerPanel({
   const clampedLegalBalls = Math.min(activeInnings.legalBalls, maxBalls);
   const oversCompleted = formatOvers(clampedLegalBalls);
   const crr = computeCRR(activeInnings.runs, clampedLegalBalls);
-  const isInningsOver = activeInnings.legalBalls >= maxBalls || activeInnings.wickets >= 10;
+  const isInningsOver =
+    activeInnings.legalBalls >= maxBalls ||
+    activeInnings.wickets >= 10 ||
+    (state.currentInnings === 2 &&
+      state.targetRuns !== null &&
+      activeInnings.runs >= state.targetRuns);
+  const outcome = computeCricketMatchOutcome(state, teamACode, teamBCode);
   const needsNewBowler =
     !isInningsOver &&
     activeInnings.legalBalls > 0 &&
@@ -735,12 +746,18 @@ export function CricketScorerPanel({
                 </span>
               </div>
 
-              <div className="flex items-center gap-3 text-xs font-mono font-bold text-[#1E3A8A]">
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-bold text-[#1E3A8A]">
                 <span>
                   Overs: {oversCompleted}/{state.totalOvers}
                 </span>
                 <span>•</span>
                 <span>CRR: {crr}</span>
+                {state.currentInnings === 2 && (
+                  <>
+                    <span>•</span>
+                    <span className="text-amber-800">RRR: {requiredRunRate ?? "—"}</span>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleUndo}
@@ -754,17 +771,159 @@ export function CricketScorerPanel({
               </div>
             </div>
 
-            {(activeInnings.legalBalls >= maxBalls || activeInnings.wickets >= 10) && (
-              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>
-                  {activeInnings.wickets >= 10
-                    ? "All 10 wickets have fallen in this innings."
-                    : `Maximum ${state.totalOvers} overs completed for this innings.`}{" "}
-                  Switch innings or Complete &amp; Lock Match when ready.
+            {state.currentInnings === 2 && state.targetRuns !== null && !outcome.isFinished && (
+              <div className="p-2.5 px-3.5 rounded-lg bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-extrabold text-[#1E3A8A]">
+                  Target: {state.targetRuns} • Need {runsNeeded} run{runsNeeded === 1 ? "" : "s"} in{" "}
+                  {ballsRemaining} ball{ballsRemaining === 1 ? "" : "s"} ({formatOvers(ballsRemaining)} ov rem)
+                </span>
+                <span className="font-mono font-bold text-[#0F172A]">
+                  CRR {crr} • RRR {requiredRunRate ?? "—"}
                 </span>
               </div>
             )}
+
+            {state.currentInnings === 1 && isInningsOver && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    <strong>Innings Break:</strong>{" "}
+                    {activeInnings.wickets >= 10
+                      ? `All 10 wickets down (${battingCode} ${activeInnings.runs}/${activeInnings.wickets}).`
+                      : `All ${state.totalOvers} overs completed (${battingCode} ${activeInnings.runs}/${activeInnings.wickets}).`}{" "}
+                    Target for {bowlingCode}: <strong>{activeInnings.runs + 1}</strong>.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={() => handleSwitchInnings(2)}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#1E3A8A] hover:bg-[#1E3A8A]/90 text-white font-extrabold text-xs shrink-0"
+                >
+                  Start 2nd Innings
+                </button>
+              </div>
+            )}
+
+            {outcome.isFinished && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-extrabold text-emerald-950 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>{outcome.resultText}</span>
+                </div>
+                {outcome.isTie && !state.superOver?.active && (
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() =>
+                      onChangeState(
+                        startCricketSuperOver(state),
+                        `Super Over started (${teamACode} vs ${teamBCode})`
+                      )
+                    }
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shrink-0"
+                  >
+                    Start Super Over
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Super Over Scorer Panel (When Match Tied & Super Over Active) */}
+            {state.superOver?.active && (() => {
+              const so = state.superOver;
+              const soInn = so.currentInnings === 1 ? so.innings1 : so.innings2;
+              const soBatCode = soInn.battingTeam === "A" ? teamACode : teamBCode;
+              const so1Code = so.innings1.battingTeam === "A" ? teamACode : teamBCode;
+              const so2Code = so.innings2.battingTeam === "A" ? teamACode : teamBCode;
+              const soInnDone =
+                soInn.wickets >= 2 ||
+                soInn.legalBalls >= 6 ||
+                (so.currentInnings === 2 && so.targetRuns !== null && soInn.runs >= so.targetRuns);
+
+              return (
+                <div className="p-4 rounded-xl bg-amber-50/70 border-2 border-amber-300 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-200">
+                    <div className="flex items-center gap-2">
+                      <Trophy className="w-4 h-4 text-amber-700" />
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-amber-950">
+                        Super Over (1 Over • Max 2 Wickets)
+                      </span>
+                    </div>
+                    <div className="inline-flex p-0.5 bg-white border border-amber-200 rounded-lg text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeState(switchCricketSuperOverInnings(state, 1), "Super Over 1st Inn")
+                        }
+                        className={`px-2.5 py-1 rounded font-bold ${
+                          so.currentInnings === 1 ? "bg-[#1E3A8A] text-white" : "text-slate-700"
+                        }`}
+                      >
+                        {so1Code}: {so.innings1.runs}/{so.innings1.wickets} ({formatOvers(so.innings1.legalBalls)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeState(switchCricketSuperOverInnings(state, 2), "Super Over 2nd Inn")
+                        }
+                        className={`px-2.5 py-1 rounded font-bold ${
+                          so.currentInnings === 2 ? "bg-[#1E3A8A] text-white" : "text-slate-700"
+                        }`}
+                      >
+                        {so2Code}: {so.innings2.runs}/{so.innings2.wickets} ({formatOvers(so.innings2.legalBalls)})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-extrabold text-[#0F172A]">
+                      {soBatCode} Batting: {soInn.runs}/{soInn.wickets} ({formatOvers(soInn.legalBalls)}/1.0 ov)
+                      {so.currentInnings === 2 && so.targetRuns !== null ? ` • Target ${so.targetRuns}` : ""}
+                    </span>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {soInn.events.map((ev, i) => (
+                        <span
+                          key={i}
+                          className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono text-[10px] font-bold"
+                        >
+                          {ev}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-5 sm:grid-cols-9 gap-1.5">
+                    {(["0", "1", "2", "3", "4", "6", "WD", "NB", "W"] as CricketBallKind[]).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        disabled={isLocked || soInnDone}
+                        onClick={() => {
+                          const next = applyCricketSuperOverBall(state, k, 1);
+                          const nextOutcome = computeCricketMatchOutcome(next, teamACode, teamBCode);
+                          onChangeState(
+                            next,
+                            nextOutcome.superOverResultText ||
+                              `Super Over (${soBatCode}): ${k}`
+                          );
+                        }}
+                        className={`h-9 rounded-lg border font-extrabold text-xs disabled:opacity-45 ${
+                          k === "W"
+                            ? "bg-red-50 border-red-300 text-red-800"
+                            : k === "4" || k === "6"
+                            ? "bg-blue-50 border-blue-300 text-blue-900"
+                            : "bg-white border-slate-300 text-[#0F172A]"
+                        }`}
+                      >
+                        {k === "0" ? "•" : k}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {needsNewBowler && (
               <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900 flex items-center gap-2">

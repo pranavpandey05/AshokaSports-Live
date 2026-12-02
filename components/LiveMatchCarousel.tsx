@@ -23,8 +23,10 @@ import {
   parseCricketState,
   parseKabaddiState,
   parseFootballState,
+  computeCricketMatchOutcome,
   computeFootballShootoutStatus,
   computeUniversalWinProbability,
+  computeCRR,
   getKabaddiLiveClock,
   formatOvers,
   getCricketActiveInnings,
@@ -226,6 +228,8 @@ export function LiveMatchCarousel() {
             team_a_score: nextAScore ?? (nextStatus === "live" ? "0" : "-"),
             team_b_score: nextBScore ?? (nextStatus === "live" ? "0" : "-"),
             match_state: nextState,
+            result_note: patch.result_note !== undefined ? patch.result_note : m.result_note,
+            winner_code: patch.winner_code !== undefined ? patch.winner_code : m.winner_code,
             current_detail: getMatchSummaryDetail(
               m.sport_name,
               nextState,
@@ -620,7 +624,25 @@ export function LiveMatchCarousel() {
                   const nonStriker = activeInn.batters.find((b) => b.id === activeInn.nonStrikerId);
                   const bowler = activeInn.bowlers.find((bw) => bw.id === activeInn.currentBowlerId);
                   const overBalls = getCurrentOverEvents(activeInn);
-                  if (!isLive && !striker && !nonStriker && !bowler && overBalls.length === 0) {
+                  const outcome = computeCricketMatchOutcome(
+                    cState,
+                    match.team_a_code,
+                    match.team_b_code
+                  );
+                  const maxBalls = Math.max(6, cState.totalOvers * 6);
+                  const ballsRem = Math.max(0, maxBalls - activeInn.legalBalls);
+                  const runsNeed =
+                    cState.currentInnings === 2 && cState.targetRuns !== null
+                      ? Math.max(0, cState.targetRuns - activeInn.runs)
+                      : null;
+                  const crr = computeCRR(activeInn.runs, Math.min(activeInn.legalBalls, maxBalls));
+                  const rrr =
+                    runsNeed !== null && ballsRem > 0
+                      ? ((runsNeed * 6) / ballsRem).toFixed(2)
+                      : null;
+                  const chaseBatCode =
+                    activeInn.battingTeam === "A" ? match.team_a_code : match.team_b_code;
+                  if (!isLive && !striker && !nonStriker && !bowler && overBalls.length === 0 && !outcome.isFinished) {
                     return null;
                   }
                   const strikerLabel = striker
@@ -638,6 +660,23 @@ export function LiveMatchCarousel() {
                       {cState.breakStatus && cState.breakStatus !== "none" && (
                         <div className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-extrabold uppercase tracking-wider">
                           {cState.breakStatus === "innings_break" ? "Innings Break" : "Drinks Break"}
+                        </div>
+                      )}
+
+                      {cState.currentInnings === 2 && cState.targetRuns !== null && !outcome.isFinished && (
+                        <div className="px-2 py-1 rounded bg-white/80 border border-blue-200 text-[10px] font-bold text-[#1E3A8A] flex items-center justify-between gap-2">
+                          <span className="truncate">
+                            Target {cState.targetRuns} • {chaseBatCode} need {runsNeed} in {ballsRem}b
+                          </span>
+                          <span className="font-mono shrink-0">
+                            CRR {crr} • RRR {rrr ?? "—"}
+                          </span>
+                        </div>
+                      )}
+
+                      {outcome.isFinished && (
+                        <div className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-900 truncate">
+                          🏆 {outcome.resultText}
                         </div>
                       )}
 
