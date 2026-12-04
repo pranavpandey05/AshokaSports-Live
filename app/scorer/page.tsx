@@ -100,6 +100,8 @@ export default function ScorerPage() {
   const [selectedMatchId, setSelectedMatchId] = useState<string>("");
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [queueCount, setQueueCount] = useState<number>(0);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isLocking, setIsLocking] = useState<boolean>(false);
   const [notification, setNotification] = useState<string | null>(null);
 
   // Lineup state for selected match
@@ -563,6 +565,7 @@ export default function ScorerPage() {
       return;
     }
 
+    setPendingSyncCount((c) => c + 1);
     try {
       const { winner_code: _wc, ...dbPayload } = payload;
       let { error } = await (supabase as any)
@@ -589,6 +592,8 @@ export default function ScorerPage() {
       }
     } catch (err) {
       console.error("Score update network error:", err);
+    } finally {
+      setPendingSyncCount((c) => Math.max(0, c - 1));
     }
   };
 
@@ -856,7 +861,8 @@ export default function ScorerPage() {
 
   // Complete & Lock Match
   const handleLockMatch = async () => {
-    if (!activeMatch) return;
+    if (!activeMatch || isLocking) return;
+    setIsLocking(true);
     const resolvedWinnerId =
       lockWinnerCode === activeMatch.team_a_code
         ? activeMatch.team_a_id
@@ -875,6 +881,11 @@ export default function ScorerPage() {
         }`,
       updated_at: new Date().toISOString(),
     };
+
+    broadcastLocalMatchPatch(activeMatch.id, {
+      ...lockPayload,
+      winner_code: lockWinnerCode && lockWinnerCode !== "DRAW" ? lockWinnerCode : null,
+    });
 
     setMatches((prev) =>
       prev.map((m) => {
@@ -895,38 +906,42 @@ export default function ScorerPage() {
       process.env.NEXT_PUBLIC_SUPABASE_URL &&
       process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
-    if (hasSupabaseUrl && navigator.onLine) {
-      try {
-        await (supabase as any)
-          .from("matches")
-          .update(lockPayload)
-          .eq("id", activeMatch.id);
+    try {
+      if (hasSupabaseUrl && navigator.onLine) {
+        try {
+          await (supabase as any)
+            .from("matches")
+            .update(lockPayload)
+            .eq("id", activeMatch.id);
 
-        if (resolvedWinnerId) {
-          const resolvedLoserId =
-            resolvedWinnerId === activeMatch.team_a_id
-              ? activeMatch.team_b_id
-              : resolvedWinnerId === activeMatch.team_b_id
-              ? activeMatch.team_a_id
-              : null;
-          await propagateMatchProgression(
-            supabase,
-            activeMatch.id,
-            resolvedWinnerId,
-            resolvedLoserId
-          );
+          if (resolvedWinnerId) {
+            const resolvedLoserId =
+              resolvedWinnerId === activeMatch.team_a_id
+                ? activeMatch.team_b_id
+                : resolvedWinnerId === activeMatch.team_b_id
+                ? activeMatch.team_a_id
+                : null;
+            await propagateMatchProgression(
+              supabase,
+              activeMatch.id,
+              resolvedWinnerId,
+              resolvedLoserId
+            );
+          }
+        } catch (err) {
+          console.error("Lock match network error:", err);
         }
-      } catch (err) {
-        console.error("Lock match network error:", err);
+      } else {
+        pushToQueue({
+          id: `lock-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          matchId: activeMatch.id,
+          type: "LOCK_MATCH",
+          payload: lockPayload,
+        });
       }
-    } else {
-      pushToQueue({
-        id: `lock-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        matchId: activeMatch.id,
-        type: "LOCK_MATCH",
-        payload: lockPayload,
-      });
+    } finally {
+      setIsLocking(false);
     }
 
     setShowLockModal(false);
@@ -1014,7 +1029,12 @@ export default function ScorerPage() {
 
         {/* Connectivity Status & Flush Queue Action */}
         <div className="flex items-center gap-2.5 self-start sm:self-center">
-          {isOnline && queueCount === 0 ? (
+          {pendingSyncCount > 0 ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#1E3A8A] border border-blue-200">
+              <RotateCw className="w-3 h-3 animate-spin" />
+              Syncing...
+            </span>
+          ) : isOnline && queueCount === 0 ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               Live Synced
@@ -1802,10 +1822,11 @@ export default function ScorerPage() {
               </button>
               <button
                 type="button"
+                disabled={isLocking}
                 onClick={handleLockMatch}
-                className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-[#DC2626]/90 text-white font-bold"
+                className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-[#DC2626]/90 disabled:opacity-50 text-white font-bold"
               >
-                Confirm & Lock Match
+                {isLocking ? "Locking..." : "Confirm & Lock Match"}
               </button>
             </div>
           </div>
