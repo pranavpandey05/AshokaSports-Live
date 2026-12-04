@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Radio,
@@ -8,6 +8,7 @@ import {
   WifiOff,
   RotateCw,
   Lock,
+  Unlock,
   Plus,
   Users,
   Trophy,
@@ -103,6 +104,29 @@ export default function ScorerPage() {
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
   const [isLocking, setIsLocking] = useState<boolean>(false);
   const [notification, setNotification] = useState<string | null>(null);
+  const lastScoreActionRef = useRef<{ key: string; ts: number }>({ key: "", ts: 0 });
+
+  const isRapidDuplicateAction = (actionKey: string): boolean => {
+    const lower = actionKey.toLowerCase();
+    if (
+      lower.startsWith("undo") ||
+      lower.includes("timer") ||
+      lower.includes("clock") ||
+      lower.includes("updated") ||
+      lower.includes("toss") ||
+      lower.includes("break") ||
+      lower.includes("half ")
+    ) {
+      return false;
+    }
+    const now = Date.now();
+    const prev = lastScoreActionRef.current;
+    if (prev.key === actionKey && now - prev.ts < 350) {
+      return true;
+    }
+    lastScoreActionRef.current = { key: actionKey, ts: now };
+    return false;
+  };
 
   // Lineup state for selected match
   const [playersList, setPlayersList] = useState<Record<string, ScorerPlayer[]>>(INITIAL_PLAYERS);
@@ -599,7 +623,8 @@ export default function ScorerPage() {
 
   // Cricket structured state update
   const handleCricketStateChange = async (nextState: CricketMatchState, actionDetail: string) => {
-    if (!activeMatch) return;
+    if (!activeMatch || activeMatch.is_locked) return;
+    if (isRapidDuplicateAction(`cricket:${activeMatch.id}:${actionDetail}`)) return;
     const { teamAScore, teamBScore } = getCricketDisplayScores(nextState);
     const outcome = computeCricketMatchOutcome(
       nextState,
@@ -653,7 +678,8 @@ export default function ScorerPage() {
 
   // Kabaddi structured state update
   const handleKabaddiStateChange = async (nextState: KabaddiMatchState, actionDetail: string) => {
-    if (!activeMatch) return;
+    if (!activeMatch || activeMatch.is_locked) return;
+    if (isRapidDuplicateAction(`kabaddi:${activeMatch.id}:${actionDetail}`)) return;
     const teamAScore = String(nextState.teamAPoints);
     const teamBScore = String(nextState.teamBPoints);
 
@@ -689,7 +715,8 @@ export default function ScorerPage() {
 
   // Football structured state update
   const handleFootballStateChange = async (nextState: FootballMatchState, actionDetail: string) => {
-    if (!activeMatch) return;
+    if (!activeMatch || activeMatch.is_locked) return;
+    if (isRapidDuplicateAction(`football:${activeMatch.id}:${actionDetail}`)) return;
     const { teamAScore, teamBScore } = getFootballDisplayScores(nextState);
 
     setMatches((prev) =>
@@ -771,7 +798,8 @@ export default function ScorerPage() {
   };
 
   const handleScoreButton = (team: "A" | "B", action: string) => {
-    if (!activeMatch) return;
+    if (!activeMatch || activeMatch.is_locked) return;
+    if (isRapidDuplicateAction(`generic:${activeMatch.id}:${team}:${action}`)) return;
     const isCricket = activeMatch.sport_name === "Cricket";
     const isFootball = activeMatch.sport_name === "Football";
     const isVolleyball = activeMatch.sport_name === "Volleyball";
@@ -857,6 +885,22 @@ export default function ScorerPage() {
     setShowAddPlayerModal(false);
     setNotification(`Student athlete ${newP.full_name} added to ${newP.department_code} playing squad!`);
     setTimeout(() => setNotification(null), 3000);
+  };
+
+  const handleUnlockMatch = async () => {
+    if (!activeMatch || (!isSuperAdmin && authRole !== "admin")) return;
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id === activeMatch.id
+          ? { ...m, is_locked: false, status: "live", current_detail: "Match Re-Opened for Scoring" }
+          : m
+      )
+    );
+    await persistMatchUpdate(
+      activeMatch.id,
+      { is_locked: false, status: "live", updated_at: new Date().toISOString() },
+      "Match unlocked & re-opened for scoring"
+    );
   };
 
   // Complete & Lock Match
@@ -1151,8 +1195,20 @@ export default function ScorerPage() {
             <p className="text-xs text-[#475569] mt-0.5">{activeMatch.venue}</p>
           </div>
 
-          {/* Complete & Lock Match Button */}
-          {(!activeMatch.is_locked || isSuperAdmin) && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            {activeMatch.is_locked && (isSuperAdmin || authRole === "admin") && (
+              <button
+                type="button"
+                onClick={handleUnlockMatch}
+                className="px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold transition-all flex items-center gap-1.5"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>Unlock / Re-Open Match</span>
+              </button>
+            )}
+
+            {/* Complete & Lock Match Button */}
+            {(!activeMatch.is_locked || isSuperAdmin) && (
             <button
               onClick={() => {
                 let defaultWinner = activeMatch.team_a_code;
@@ -1193,7 +1249,19 @@ export default function ScorerPage() {
               <span>{activeMatch.is_locked ? "Update Result & Re-Lock" : "Complete & Lock Match"}</span>
             </button>
           )}
+          </div>
         </div>
+
+        {activeMatch.is_locked && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                This match is locked &amp; completed. Scoring controls are protected until explicitly unlocked/re-opened by an Admin or Super Admin.
+              </span>
+            </span>
+          </div>
+        )}
 
         {/* Sport-Specific Live Scorer Panel */}
         {(() => {
@@ -1228,7 +1296,7 @@ export default function ScorerPage() {
                   teamBName={activeMatch.team_b_name}
                   teamBColor={activeMatch.team_b_color}
                   state={cricketState}
-                  isLocked={activeMatch.is_locked && !isSuperAdmin}
+                  isLocked={activeMatch.is_locked}
                   onChangeState={handleCricketStateChange}
                 />
 
@@ -1273,7 +1341,7 @@ export default function ScorerPage() {
                   teamBPlayers={currentTeamBPlayers}
                   matchStatus={activeMatch.status}
                   state={kabaddiState}
-                  isLocked={activeMatch.is_locked && !isSuperAdmin}
+                  isLocked={activeMatch.is_locked}
                   onChangeState={handleKabaddiStateChange}
                   onChangeStatus={handleMatchStatusChange}
                 />
@@ -1316,7 +1384,7 @@ export default function ScorerPage() {
                   teamBPlayers={currentTeamBPlayers}
                   matchStatus={activeMatch.status}
                   state={footballState}
-                  isLocked={activeMatch.is_locked && !isSuperAdmin}
+                  isLocked={activeMatch.is_locked}
                   onChangeState={handleFootballStateChange}
                   onChangeStatus={handleMatchStatusChange}
                 />
