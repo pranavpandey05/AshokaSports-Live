@@ -34,7 +34,7 @@ export default function LoginPage() {
   const [reqEmail, setReqEmail] = useState("");
   const [reqPassword, setReqPassword] = useState("");
   const [reqDept, setReqDept] = useState("CSE");
-  const [reqRole, setReqRole] = useState<"admin" | "scorer">("scorer");
+  const [reqRole, setReqRole] = useState<"admin" | "sports_coordinator" | "scorer">("scorer");
 
   // UI status
   const [isLoading, setIsLoading] = useState(false);
@@ -460,11 +460,12 @@ export default function LoginPage() {
                   </label>
                   <select
                     value={reqRole}
-                    onChange={(e) => setReqRole(e.target.value as "admin" | "scorer")}
+                    onChange={(e) => setReqRole(e.target.value as "admin" | "sports_coordinator" | "scorer")}
                     className="w-full h-10 px-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-medium text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
                   >
                     <option value="scorer">Ground Scorer</option>
-                    <option value="admin">Admin / Coordinator</option>
+                    <option value="admin">Department Coordinator</option>
+                    <option value="sports_coordinator">Sports Coordinator</option>
                   </select>
                 </div>
               </div>

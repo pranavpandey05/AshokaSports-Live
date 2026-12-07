@@ -31,9 +31,17 @@ import {
   Shuffle,
   Sparkles,
   Megaphone,
+  Bell,
+  Send,
 } from "lucide-react";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS, KNOCKOUT_STAGES, isSportEnabledForBracket } from "@/lib/constants/sports";
+import {
+  MatchNotificationItem,
+  createPreMatchNotification,
+  fetchMatchNotifications,
+  markNotificationRead,
+} from "@/lib/notifications/matchNotifications";
 import {
   DEFAULT_OFFICIAL_DIRECTIVES,
   DIRECTIVE_TAG_PRESETS,
@@ -65,7 +73,7 @@ export interface OfficialRoleItem {
   user_id?: string;
   full_name: string;
   email: string;
-  role: "super_admin" | "admin" | "scorer";
+  role: "super_admin" | "sports_coordinator" | "admin" | "scorer";
   approval_status: "pending" | "approved" | "rejected";
   department_id: string;
   created_at: string;
@@ -150,14 +158,18 @@ function getDefaultLocalDateTime(): string {
 }
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<"fixtures" | "players" | "directives" | "add_sport" | "podium" | "approvals" | "audit">("fixtures");
+  const [activeTab, setActiveTab] = useState<"fixtures" | "players" | "notifications" | "directives" | "add_sport" | "podium" | "approvals" | "audit">("fixtures");
   const [notification, setNotification] = useState<string | null>(null);
   const [errorNotification, setErrorNotification] = useState<string | null>(null);
 
   // Auth & 3-Tier Approval State
-  const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "admin">("super_admin");
+  const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "sports_coordinator" | "admin">("super_admin");
   const [currentUserName, setCurrentUserName] = useState<string>("Super Admin");
   const [userDepartment, setUserDepartment] = useState<string>("CSE");
+  const [matchNotificationsList, setMatchNotificationsList] = useState<MatchNotificationItem[]>([]);
+  const [notifMatchId, setNotifMatchId] = useState<string>("");
+  const [notifCustomMessage, setNotifCustomMessage] = useState<string>("");
+  const [isSendingNotif, setIsSendingNotif] = useState<boolean>(false);
   const [isAuthorized, setIsAuthorized] = useState<boolean>(true);
   const [hasAuthSession, setHasAuthSession] = useState<boolean | null>(null);
   const [officialsList, setOfficialsList] = useState<OfficialRoleItem[]>([]);
@@ -173,7 +185,7 @@ export default function AdminPage() {
   // Direct Role Assignment form state (Super Admin)
   const [newOfficialName, setNewOfficialName] = useState<string>("");
   const [newOfficialEmail, setNewOfficialEmail] = useState<string>("");
-  const [newOfficialRole, setNewOfficialRole] = useState<"admin" | "scorer">("scorer");
+  const [newOfficialRole, setNewOfficialRole] = useState<"admin" | "sports_coordinator" | "scorer">("scorer");
   const [newOfficialDept, setNewOfficialDept] = useState<string>(AITM_DEPARTMENTS[0]?.code || "CSE");
   const [newOfficialNotes, setNewOfficialNotes] = useState<string>("");
   const [isAssigningOfficial, setIsAssigningOfficial] = useState<boolean>(false);
@@ -347,8 +359,9 @@ export default function AdminPage() {
       const storedRole = localStorage.getItem("ashoka_auth_role");
       const storedName = localStorage.getItem("ashoka_auth_name");
       const storedDept = localStorage.getItem("ashoka_auth_dept");
-      if (storedRole === "super_admin" || storedRole === "admin") {
-        setCurrentUserRole(storedRole as "super_admin" | "admin");
+      if (storedRole === "super_admin" || storedRole === "sports_coordinator" || storedRole === "admin") {
+        setCurrentUserRole(storedRole as "super_admin" | "sports_coordinator" | "admin");
+        if (storedRole === "admin") setActiveTab("players");
         if (storedName) setCurrentUserName(storedName);
         if (storedDept) {
           const matched = AITM_DEPARTMENTS.find(
@@ -383,8 +396,13 @@ export default function AdminPage() {
             .maybeSingle();
 
           if (roleRow) {
-            if (roleRow.role === "super_admin" || roleRow.role === "admin") {
+            if (
+              roleRow.role === "super_admin" ||
+              roleRow.role === "sports_coordinator" ||
+              roleRow.role === "admin"
+            ) {
               setCurrentUserRole(roleRow.role);
+              if (roleRow.role === "admin") setActiveTab("players");
               if (roleRow.full_name) setCurrentUserName(roleRow.full_name);
               if (roleRow.department_id) {
                 const matched = AITM_DEPARTMENTS.find(
@@ -634,6 +652,7 @@ export default function AdminPage() {
     verifySupabaseSession();
     fetchCloudLookups();
     fetchCloudUserRoles();
+    fetchMatchNotifications().then((list) => setMatchNotificationsList(list));
     fetchCloudFixtures();
     fetchCloudAuditLogs();
 
@@ -646,6 +665,7 @@ export default function AdminPage() {
             { event: "*", schema: "public", table: "user_roles" },
             () => {
               fetchCloudUserRoles();
+    fetchMatchNotifications().then((list) => setMatchNotificationsList(list));
             }
           )
           .subscribe();
@@ -678,9 +698,19 @@ export default function AdminPage() {
   }, []);
 
   // Quick switch role in Demo mode
-  const handleSwitchRole = (newRole: "super_admin" | "admin") => {
+  const handleSwitchRole = (newRole: "super_admin" | "sports_coordinator" | "admin") => {
     setCurrentUserRole(newRole);
-    const label = newRole === "super_admin" ? "Super Admin" : "Department Admin";
+    const label =
+      newRole === "super_admin"
+        ? "Super Admin"
+        : newRole === "sports_coordinator"
+        ? "Sports Coordinator"
+        : "Department Coordinator";
+    if (newRole === "admin" && activeTab === "fixtures") {
+      setActiveTab("players");
+    } else if (newRole !== "admin" && activeTab === "players") {
+      setActiveTab("fixtures");
+    }
     if (typeof window !== "undefined") {
       localStorage.setItem("ashoka_auth_role", newRole);
       localStorage.setItem("ashoka_auth_name", label);
@@ -3144,16 +3174,24 @@ export default function AdminPage() {
             Ashoka Institute SAC Administration • Session 2026–27
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0F172A] tracking-tight">
-            Sports Council {currentUserRole === "super_admin" ? "Super Admin" : "Department Admin"} Portal
+            {currentUserRole === "super_admin"
+              ? "Sports Council Super Admin Portal"
+              : currentUserRole === "sports_coordinator"
+              ? "Sports Coordinator Scheduling & Fixtures Panel"
+              : `Department Coordinator Portal (${userDepartment})`}
           </h1>
           <p className="text-xs sm:text-sm text-[#475569] mt-0.5">
-            Manage fixtures, ratify rulebook events, award podium finishes, approve roles, and inspect audit logs.
+            {currentUserRole === "admin"
+              ? `Manage ${userDepartment} student athletes, assign upcoming match squads, and view pre-match reminders.`
+              : "Schedule fixtures, edit venues/timings, manage brackets, lock/unlock matches, and send pre-match reminders."}
           </p>
         </div>
 
         <div className="flex flex-col sm:items-end gap-2 shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
-            {(currentUserRole === "super_admin" || currentUserRole === "admin") && (
+            {(currentUserRole === "super_admin" ||
+              currentUserRole === "sports_coordinator" ||
+              currentUserRole === "admin") && (
               <Link
                 href="/scorer"
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-[#DC2626] hover:bg-[#DC2626]/90 text-white shadow-xs transition-colors"
@@ -3167,26 +3205,40 @@ export default function AdminPage() {
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide border shadow-2xs ${
                 currentUserRole === "super_admin"
                   ? "bg-amber-100 text-amber-900 border-amber-300"
+                  : currentUserRole === "sports_coordinator"
+                  ? "bg-emerald-100 text-emerald-900 border-emerald-300"
                   : "bg-blue-100 text-blue-900 border-blue-300"
               }`}
             >
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               {currentUserRole === "super_admin"
                 ? "SUPER ADMIN"
-                : "ADMIN (Department Coordinator)"}
+                : currentUserRole === "sports_coordinator"
+                ? "SPORTS COORDINATOR"
+                : `DEPT COORDINATOR (${userDepartment})`}
             </span>
           </div>
           {/* Quick Demo Role Switcher */}
-          <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-            <button
-              onClick={() =>
-                handleSwitchRole(currentUserRole === "super_admin" ? "admin" : "super_admin")
-              }
-              className="text-[#1E3A8A] font-bold hover:underline"
-              title="Test RBAC permissions between Super Admin & Department Admin"
-            >
-              Switch to {currentUserRole === "super_admin" ? "Admin" : "Super Admin"} Demo
-            </button>
+          <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+            <span className="font-semibold">Demo Role:</span>
+            {(
+              [
+                { id: "super_admin", label: "Super Admin" },
+                { id: "sports_coordinator", label: "Sports Coord" },
+                { id: "admin", label: "Dept Coord" },
+              ] as const
+            ).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => handleSwitchRole(r.id)}
+                className={`font-bold hover:underline ${
+                  currentUserRole === r.id ? "text-[#1E3A8A] underline" : "text-slate-500"
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -3241,17 +3293,19 @@ export default function AdminPage() {
 
       {/* Tabs */}
       <div className="border-b border-[#E2E8F0] flex items-center gap-2 overflow-x-auto no-scrollbar">
-        <button
-          onClick={() => setActiveTab("fixtures")}
-          className={`py-3 px-4 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-2 ${
-            activeTab === "fixtures"
-              ? "border-[#1E3A8A] text-[#1E3A8A]"
-              : "border-transparent text-[#475569] hover:text-[#0F172A]"
-          }`}
-        >
-          <Calendar className="w-4 h-4" />
-          <span>Manage Fixtures & Timing</span>
-        </button>
+        {(currentUserRole === "super_admin" || currentUserRole === "sports_coordinator") && (
+          <button
+            onClick={() => setActiveTab("fixtures")}
+            className={`py-3 px-4 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-2 ${
+              activeTab === "fixtures"
+                ? "border-[#1E3A8A] text-[#1E3A8A]"
+                : "border-transparent text-[#475569] hover:text-[#0F172A]"
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            <span>Sports Coordinator Panel</span>
+          </button>
+        )}
 
         <button
           onClick={() => setActiveTab("players")}
@@ -3266,6 +3320,23 @@ export default function AdminPage() {
           <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-blue-50 text-[#1E3A8A] border border-blue-200">
             {activePlayerDeptCode}
           </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("notifications")}
+          className={`py-3 px-4 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-2 ${
+            activeTab === "notifications"
+              ? "border-[#1E3A8A] text-[#1E3A8A]"
+              : "border-transparent text-[#475569] hover:text-[#0F172A]"
+          }`}
+        >
+          <Bell className="w-4 h-4" />
+          <span>Pre-Match Reminders</span>
+          {matchNotificationsList.filter((n) => !n.is_read).length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
+              {matchNotificationsList.filter((n) => !n.is_read).length}
+            </span>
+          )}
         </button>
 
         <button
@@ -3337,8 +3408,9 @@ export default function AdminPage() {
         </button>
       </div>
 
-      {/* TAB 1: MANAGE FIXTURES & TIMING */}
-      {activeTab === "fixtures" && (
+      {/* TAB 1: SPORTS COORDINATOR PANEL (Strictly Sports Coordinator & Super Admin) */}
+      {activeTab === "fixtures" &&
+        (currentUserRole === "super_admin" || currentUserRole === "sports_coordinator") && (
         <div className="space-y-8">
           {/* Create Fixture Form */}
           <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-4">
@@ -4379,17 +4451,15 @@ export default function AdminPage() {
                                 <span>Lock</span>
                               </button>
                             )}
-                            {(currentUserRole === "super_admin" || currentUserRole === "admin") && (
-                              <button
-                                onClick={() => handleDeleteFixture(f.id)}
-                                className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors inline-flex items-center gap-1"
-                                title="Remove Fixture"
-                                aria-label="Remove Fixture"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Remove</span>
-                              </button>
-                            )}
+                            <button
+                              onClick={() => handleDeleteFixture(f.id)}
+                              className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors inline-flex items-center gap-1"
+                              title="Remove Fixture"
+                              aria-label="Remove Fixture"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Remove</span>
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -4838,6 +4908,201 @@ export default function AdminPage() {
           </section>
         </div>
       )}
+
+      {/* TAB: PRE-MATCH SQUADS & NOTIFICATIONS */}
+      {activeTab === "notifications" && (() => {
+        const upcomingFixtures = fixturesList.filter((f) => f.status === "scheduled");
+        const visibleNotifs =
+          currentUserRole === "admin"
+            ? matchNotificationsList.filter(
+                (n) =>
+                  n.department_code === "ALL" ||
+                  n.department_code.toUpperCase() === userDepartment.toUpperCase()
+              )
+            : matchNotificationsList;
+
+        const selectedNotifFixture =
+          upcomingFixtures.find((f) => f.id === notifMatchId) || upcomingFixtures[0] || null;
+
+        const handleDispatchPreMatchReminder = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!selectedNotifFixture || isSendingNotif) return;
+          setIsSendingNotif(true);
+          try {
+            const title = `Pre-Match Reminder: ${selectedNotifFixture.sport_name} (${selectedNotifFixture.team_a_code} vs ${selectedNotifFixture.team_b_code})`;
+            const scheduledLabel = new Date(selectedNotifFixture.scheduled_at).toLocaleString("en-IN", {
+              dateStyle: "medium",
+              timeStyle: "short",
+            });
+            const message =
+              notifCustomMessage.trim() ||
+              `Scheduled at ${selectedNotifFixture.venue} (${scheduledLabel}). Both departments must verify their playing squad ahead of match day.`;
+            const createdA = await createPreMatchNotification({
+              matchId: selectedNotifFixture.id,
+              departmentCode: selectedNotifFixture.team_a_code,
+              title,
+              message,
+              notificationType: "pre_match_reminder",
+              scheduledFor: selectedNotifFixture.scheduled_at,
+              createdBy: currentUserName,
+            });
+            const createdB = await createPreMatchNotification({
+              matchId: selectedNotifFixture.id,
+              departmentCode: selectedNotifFixture.team_b_code,
+              title,
+              message,
+              notificationType: "pre_match_reminder",
+              scheduledFor: selectedNotifFixture.scheduled_at,
+              createdBy: currentUserName,
+            });
+            setMatchNotificationsList((prev) => [createdB, createdA, ...prev]);
+            setNotifCustomMessage("");
+            showSuccess(
+              `Pre-match reminder dispatched to ${selectedNotifFixture.team_a_code} & ${selectedNotifFixture.team_b_code}!`
+            );
+          } finally {
+            setIsSendingNotif(false);
+          }
+        };
+
+        return (
+          <div className="space-y-6">
+            {(currentUserRole === "super_admin" || currentUserRole === "sports_coordinator") && (
+              <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-4">
+                <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+                  <Send className="w-4 h-4 text-[#1E3A8A]" />
+                  <h2 className="text-base font-extrabold text-[#0F172A]">
+                    Send Pre-Match Day Reminder to Participating Departments
+                  </h2>
+                </div>
+
+                {upcomingFixtures.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No upcoming scheduled matches available for pre-match reminders.
+                  </p>
+                ) : (
+                  <form onSubmit={handleDispatchPreMatchReminder} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold text-[#0F172A] mb-1">
+                          Upcoming Match:
+                        </label>
+                        <select
+                          value={selectedNotifFixture?.id || ""}
+                          onChange={(e) => setNotifMatchId(e.target.value)}
+                          className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-bold"
+                        >
+                          {upcomingFixtures.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.sport_name} ({f.bracket_gender.toUpperCase()}) • {f.team_a_code} vs {f.team_b_code} •{" "}
+                              {new Date(f.scheduled_at).toLocaleString("en-IN", {
+                                dateStyle: "short",
+                                timeStyle: "short",
+                              })}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-[#0F172A] mb-1">
+                          Custom Reminder Note (Optional):
+                        </label>
+                        <input
+                          type="text"
+                          value={notifCustomMessage}
+                          onChange={(e) => setNotifCustomMessage(e.target.value)}
+                          placeholder="e.g. Report 30 mins early with college IDs & playing XI"
+                          className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSendingNotif}
+                      className="px-4 py-2 rounded-lg bg-[#1E3A8A] hover:bg-[#1E3A8A]/90 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Bell className="w-3.5 h-3.5" />
+                      <span>
+                        {isSendingNotif
+                          ? "Dispatching..."
+                          : `Notify ${selectedNotifFixture?.team_a_code} & ${selectedNotifFixture?.team_b_code}`}
+                      </span>
+                    </button>
+                  </form>
+                )}
+              </section>
+            )}
+
+            <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#D97706]" />
+                  <h2 className="text-base font-extrabold text-[#0F172A]">
+                    {currentUserRole === "admin"
+                      ? `${userDepartment} Match Reminders & Squad Alerts`
+                      : "Dispatched Pre-Match Notifications"}
+                  </h2>
+                </div>
+                <span className="text-xs font-bold text-slate-500">
+                  {visibleNotifs.length} Total
+                </span>
+              </div>
+
+              {visibleNotifs.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No match notifications recorded yet.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {visibleNotifs.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                        n.is_read
+                          ? "bg-[#F8FAFC] border-[#E2E8F0]"
+                          : "bg-amber-50/60 border-amber-300"
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-[#1E3A8A] text-white text-[10px] font-extrabold">
+                            {n.department_code}
+                          </span>
+                          <span className="font-extrabold text-[#0F172A]">{n.title}</span>
+                          {!n.is_read && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                              NEW
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[#475569]">{n.message}</p>
+                      </div>
+
+                      {!n.is_read && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await markNotificationRead(n.id);
+                            setMatchNotificationsList((prev) =>
+                              prev.map((item) =>
+                                item.id === n.id ? { ...item, is_read: true } : item
+                              )
+                            );
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-[#1E3A8A] text-[11px] font-bold text-[#0F172A] shrink-0"
+                        >
+                          Mark Read
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* TAB: OFFICIAL DIRECTIVES / ANNOUNCEMENTS */}
       {activeTab === "directives" && (
@@ -5627,11 +5892,16 @@ export default function AdminPage() {
                   <div className="flex gap-1.5">
                     <select
                       value={newOfficialRole}
-                      onChange={(e) => setNewOfficialRole(e.target.value as "admin" | "scorer")}
+                      onChange={(e) =>
+                        setNewOfficialRole(
+                          e.target.value as "admin" | "sports_coordinator" | "scorer"
+                        )
+                      }
                       className="w-1/2 px-2 py-2 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
                     >
                       <option value="scorer">Scorer</option>
-                      <option value="admin">Admin</option>
+                      <option value="admin">Dept Coord</option>
+                      <option value="sports_coordinator">Sports Coord</option>
                     </select>
                     <select
                       value={newOfficialDept}

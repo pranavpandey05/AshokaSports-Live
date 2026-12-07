@@ -499,6 +499,40 @@ export function MatchCenterClient({ matchId }: { matchId: string }) {
         </div>
       </section>
 
+      {/* Pre-Match Squad Readiness Summary (Scheduled Matches) */}
+      {matchData.status === "scheduled" && (
+        <section className="bg-blue-50/50 rounded-xl border border-blue-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="space-y-1">
+            <div className="font-extrabold text-[#1E3A8A] uppercase tracking-wider text-[11px]">
+              Pre-Match Day Squad Readiness
+            </div>
+            <p className="text-[#475569]">
+              Department Coordinators must confirm their playing squads below before match day reporting ({matchData.reporting_mins_before} mins prior).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span
+              className={`px-2.5 py-1 rounded-lg border font-bold ${
+                matchData.team_a_lineup.length > 0
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-amber-50 border-amber-200 text-amber-800"
+              }`}
+            >
+              {matchData.team_a_code}: {matchData.team_a_lineup.length} Players
+            </span>
+            <span
+              className={`px-2.5 py-1 rounded-lg border font-bold ${
+                matchData.team_b_lineup.length > 0
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-amber-50 border-amber-200 text-amber-800"
+              }`}
+            >
+              {matchData.team_b_code}: {matchData.team_b_lineup.length} Players
+            </span>
+          </div>
+        </section>
+      )}
+
       {/* Navigation Tabs (Lineups, Stats, Rules) */}
       <div className="border-b border-[#E2E8F0] flex items-center gap-2">
         <button

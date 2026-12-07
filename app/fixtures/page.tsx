@@ -17,7 +17,12 @@ import {
   Pin,
   AlertCircle,
   Trash2,
+  Bell,
 } from "lucide-react";
+import {
+  MatchNotificationItem,
+  fetchMatchNotifications,
+} from "@/lib/notifications/matchNotifications";
 import { useDepartment } from "@/context/DepartmentContext";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS, isFinalStage, isSportEnabledForBracket, isThirdPositionStage } from "@/lib/constants/sports";
@@ -175,11 +180,19 @@ export default function FixturesPage() {
   };
 
   // Sync pinned department filter when selectedDeptCode changes
+  const [preMatchNotifs, setPreMatchNotifs] = useState<MatchNotificationItem[]>([]);
+
   useEffect(() => {
     if (selectedDeptCode !== "ALL") {
       setDeptFilter(selectedDeptCode);
     }
   }, [selectedDeptCode]);
+
+  useEffect(() => {
+    fetchMatchNotifications(deptFilter !== "all" ? deptFilter : null).then((list) =>
+      setPreMatchNotifs(list.filter((n) => !n.is_read).slice(0, 3))
+    );
+  }, [deptFilter]);
 
   useEffect(() => {
     async function loadSportsOptions() {
@@ -706,6 +719,27 @@ export default function FixturesPage() {
           </div>
         </div>
       </div>
+
+      {/* Pre-Match Reminders Strip */}
+      {preMatchNotifs.length > 0 && (
+        <div className="bg-amber-50/70 rounded-xl border border-amber-200 p-4 space-y-2 text-xs">
+          <div className="flex items-center gap-1.5 font-extrabold text-amber-950 uppercase tracking-wider text-[11px]">
+            <Bell className="w-3.5 h-3.5 text-amber-700" />
+            <span>Pre-Match Reminders &amp; Squad Alerts</span>
+          </div>
+          <div className="space-y-1.5">
+            {preMatchNotifs.map((n) => (
+              <div key={n.id} className="flex flex-wrap items-center gap-2 text-amber-900">
+                <span className="px-1.5 py-0.5 rounded bg-[#1E3A8A] text-white text-[10px] font-extrabold">
+                  {n.department_code}
+                </span>
+                <span className="font-bold">{n.title}:</span>
+                <span className="text-amber-800">{n.message}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Fixtures List */}
       <div className="space-y-4">
