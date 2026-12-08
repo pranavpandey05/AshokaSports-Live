@@ -53,7 +53,7 @@ export function Navbar() {
           return;
         }
         const emailFilter = sessionUser.email
-          ? `user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`
+          ? `user_id.eq.${sessionUser.id},email.ilike.${sessionUser.email.trim().toLowerCase()}`
           : `user_id.eq.${sessionUser.id}`;
         const { data: roleRow } = await (supabase as any)
           .from("user_roles")

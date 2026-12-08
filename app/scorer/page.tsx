@@ -183,7 +183,7 @@ export default function ScorerPage() {
         }
 
         const emailFilter = sessionUser.email
-          ? `user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`
+          ? `user_id.eq.${sessionUser.id},email.ilike.${sessionUser.email.trim().toLowerCase()}`
           : `user_id.eq.${sessionUser.id}`;
 
         const { data: roleRow } = await (supabase as any)
@@ -193,7 +193,11 @@ export default function ScorerPage() {
           .eq("approval_status", "approved")
           .maybeSingle();
 
-        if (isMounted && roleRow && ["scorer", "admin", "super_admin"].includes(roleRow.role)) {
+        if (
+          isMounted &&
+          roleRow &&
+          ["scorer", "admin", "sports_coordinator", "super_admin"].includes(roleRow.role)
+        ) {
           setAuthRole(roleRow.role);
           setIsAuthorized(true);
           if (typeof window !== "undefined") {

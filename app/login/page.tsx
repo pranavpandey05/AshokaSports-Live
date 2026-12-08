@@ -36,11 +36,17 @@ export default function LoginPage() {
   const [reqDept, setReqDept] = useState("CSE");
   const [reqRole, setReqRole] = useState<"admin" | "sports_coordinator" | "scorer">("scorer");
 
+  // Forgot Password state
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+
   // UI status
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const isValidEmail = (val: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
 
   // Handle Official Sign In
   const handleSignIn = async (e: React.FormEvent) => {
@@ -50,11 +56,17 @@ export default function LoginPage() {
     setWarningMsg(null);
     setSuccessMsg(null);
 
-    const email = signInEmail.trim();
+    const email = signInEmail.trim().toLowerCase();
     const password = signInPassword;
 
     if (!email || !password) {
       setErrorMsg("Please enter both email and password.");
+      setIsLoading(false);
+      return;
+    }
+
+    if (!isValidEmail(email)) {
+      setErrorMsg("Please enter a valid registered email address.");
       setIsLoading(false);
       return;
     }
@@ -80,22 +92,27 @@ export default function LoginPage() {
         throw new Error("Unable to retrieve user session.");
       }
 
-      // 2. Query 3-tier user_roles record
+      const resolvedEmail = (authData.user.email || email).trim().toLowerCase();
+
+      // 2. Query 3-tier user_roles record by user_id OR case-insensitive email
       const { data: roleRows, error: roleError } = await (supabase as any)
         .from("user_roles")
-        .select("role, approval_status, full_name, department_id")
-        .eq("user_id", authData.user.id)
+        .select("id, user_id, role, approval_status, full_name, department_id, email")
+        .or(`user_id.eq.${authData.user.id},email.ilike.${resolvedEmail}`)
+        .order("created_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
 
       if (roleError) {
         console.error("Error querying user roles:", roleError);
       }
 
-      // 3. Evaluate Approval Status
-      if (!roleRows) {
+      // 3. Evaluate Approval Status & Role Binding
+      const allowedRoles = ["super_admin", "sports_coordinator", "admin", "scorer"];
+      if (!roleRows || !allowedRoles.includes(roleRows.role)) {
         await supabase.auth.signOut();
         setWarningMsg(
-          "Account found, but no role approval request was recorded. Please submit an Access Request using the tab above."
+          "Account authenticated, but this email is not registered with an active official role. Please submit an Access Request or contact the SAC Convenor."
         );
         setIsLoading(false);
         return;
@@ -119,10 +136,20 @@ export default function LoginPage() {
         return;
       }
 
+      // Link auth.uid() to email-preassigned role row on first sign-in
+      if (!roleRows.user_id && roleRows.id) {
+        try {
+          await (supabase as any)
+            .from("user_roles")
+            .update({ user_id: authData.user.id })
+            .eq("id", roleRows.id);
+        } catch {}
+      }
+
       // Approved! Save session role in local storage
       if (typeof window !== "undefined") {
         localStorage.setItem("ashoka_auth_role", roleRows.role);
-        localStorage.setItem("ashoka_auth_user", authData.user.email || email);
+        localStorage.setItem("ashoka_auth_user", resolvedEmail);
         localStorage.setItem("ashoka_auth_name", roleRows.full_name || "");
         localStorage.setItem("ashoka_auth_dept", roleRows.department_id || "");
       }
@@ -134,6 +161,44 @@ export default function LoginPage() {
       }
     } catch (err: any) {
       setErrorMsg(err.message || "Authentication failed. Please check your credentials.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Handle Forgot Password Email Dispatch
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setErrorMsg(null);
+    setWarningMsg(null);
+    setSuccessMsg(null);
+
+    const email = resetEmail.trim().toLowerCase();
+    if (!email || !isValidEmail(email)) {
+      setErrorMsg("Please enter a valid registered email address to receive the reset link.");
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      const hasSupabaseUrl =
+        process.env.NEXT_PUBLIC_SUPABASE_URL &&
+        process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+      if (!hasSupabaseUrl) {
+        throw new Error("Database service is not configured. Please check connection settings.");
+      }
+
+      const redirectTo = `${window.location.origin}/reset-password`;
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) throw error;
+
+      setSuccessMsg(
+        `Password reset link sent to ${email}. Please check your inbox and spam/junk folder.`
+      );
+    } catch (err: any) {
+      setErrorMsg(err.message || "Unable to send password reset email. Please try again.");
     } finally {
       setIsLoading(false);
     }
@@ -333,12 +398,12 @@ export default function LoginPage() {
             </div>
           )}
 
-          {/* TAB 1: OFFICIAL SIGN IN */}
-          {activeTab === "signin" && (
+          {/* TAB 1: OFFICIAL SIGN IN OR FORGOT PASSWORD */}
+          {activeTab === "signin" && !showForgotPassword && (
             <form onSubmit={handleSignIn} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                  Official College Email ID
+                  Registered Email Address
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
@@ -354,9 +419,24 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                  Password
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-[#0F172A]">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetEmail(signInEmail.trim().toLowerCase());
+                      setShowForgotPassword(true);
+                      setErrorMsg(null);
+                      setWarningMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="text-[11px] font-bold text-[#1E3A8A] hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
                 <div className="relative">
                   <KeyRound className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
                   <input
@@ -377,6 +457,56 @@ export default function LoginPage() {
               >
                 <span>{isLoading ? "Signing In..." : "Sign In to Official Console"}</span>
                 <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+          )}
+
+          {activeTab === "signin" && showForgotPassword && (
+            <form onSubmit={handleForgotPassword} className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-sm font-extrabold text-[#0F172A]">Reset Your Password</h2>
+                <p className="text-xs text-[#475569]">
+                  Enter your registered email address and we will send you a secure password reset link.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                  Registered Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+                  <input
+                    type="email"
+                    required
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="official.name@ashoka.edu.in"
+                    className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-medium text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A8A] hover:bg-[#1E3A8A]/90 text-white text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2"
+              >
+                <span>{isLoading ? "Sending Reset Link..." : "Send Password Reset Link"}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForgotPassword(false);
+                  setErrorMsg(null);
+                  setWarningMsg(null);
+                  setSuccessMsg(null);
+                }}
+                className="w-full text-center text-xs font-bold text-[#475569] hover:text-[#1E3A8A]"
+              >
+                ← Back to Official Sign In
               </button>
             </form>
           )}
