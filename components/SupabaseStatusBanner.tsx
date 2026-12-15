@@ -35,12 +35,32 @@ export default function SupabaseStatusBanner({ mode = "admin" }: SupabaseStatusB
         !url.startsWith("http");
 
       if (isPlaceholder) {
-        setIssueReason("Missing Supabase credentials in .env.local (Running in Local Offline Demo Mode)");
-        setStatus("needs_setup");
+        setStatus("dismissed");
         return;
       }
 
       try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const sessionUser = sessionData?.session?.user;
+        if (!sessionUser) {
+          setStatus("dismissed");
+          return;
+        }
+
+        const resolvedEmail = (sessionUser.email || "").trim().toLowerCase();
+        const { data: roleRow } = await (supabase as any)
+          .from("user_roles")
+          .select("role, approval_status")
+          .or(`user_id.eq.${sessionUser.id},email.ilike.${resolvedEmail}`)
+          .eq("approval_status", "approved")
+          .eq("role", "super_admin")
+          .maybeSingle();
+
+        if (!roleRow) {
+          setStatus("dismissed");
+          return;
+        }
+
         const { count, error } = await (supabase as any)
           .from("departments")
           .select("id", { count: "exact", head: true });
@@ -52,8 +72,7 @@ export default function SupabaseStatusBanner({ mode = "admin" }: SupabaseStatusB
           setStatus("connected");
         }
       } catch {
-        setIssueReason("Could not reach Supabase endpoint. Operating in local fallback mode.");
-        setStatus("needs_setup");
+        setStatus("dismissed");
       }
     }
 

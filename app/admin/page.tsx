@@ -33,6 +33,8 @@ import {
   Megaphone,
   Bell,
   Send,
+  Mail,
+  Loader2,
 } from "lucide-react";
 import { AITM_DEPARTMENTS } from "@/lib/constants/departments";
 import { AITM_SPORTS, KNOCKOUT_STAGES, isSportEnabledForBracket } from "@/lib/constants/sports";
@@ -162,16 +164,26 @@ export default function AdminPage() {
   const [notification, setNotification] = useState<string | null>(null);
   const [errorNotification, setErrorNotification] = useState<string | null>(null);
 
-  // Auth & 3-Tier Approval State
-  const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "sports_coordinator" | "admin">("super_admin");
-  const [currentUserName, setCurrentUserName] = useState<string>("Super Admin");
+  // Auth & 3-Tier Approval State (strictly gated by authenticated Supabase session)
+  const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "sports_coordinator" | "admin">("admin");
+  const [currentUserName, setCurrentUserName] = useState<string>("Official");
   const [userDepartment, setUserDepartment] = useState<string>("CSE");
   const [matchNotificationsList, setMatchNotificationsList] = useState<MatchNotificationItem[]>([]);
   const [notifMatchId, setNotifMatchId] = useState<string>("");
   const [notifCustomMessage, setNotifCustomMessage] = useState<string>("");
   const [isSendingNotif, setIsSendingNotif] = useState<boolean>(false);
-  const [isAuthorized, setIsAuthorized] = useState<boolean>(true);
+  const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
   const [hasAuthSession, setHasAuthSession] = useState<boolean | null>(null);
+  const [authGateMessage, setAuthGateMessage] = useState<string | null>(null);
+  // Inline Official Sign-In state for unauthenticated/unapproved visitors
+  const [adminLoginEmail, setAdminLoginEmail] = useState<string>("");
+  const [adminLoginPassword, setAdminLoginPassword] = useState<string>("");
+  const [adminLoginLoading, setAdminLoginLoading] = useState<boolean>(false);
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [adminLoginWarning, setAdminLoginWarning] = useState<string | null>(null);
+  const [adminLoginSuccess, setAdminLoginSuccess] = useState<string | null>(null);
+  const [showAdminForgotPassword, setShowAdminForgotPassword] = useState<boolean>(false);
+  const [adminResetSending, setAdminResetSending] = useState<boolean>(false);
   const [officialsList, setOfficialsList] = useState<OfficialRoleItem[]>([]);
   const [isLoadingOfficials, setIsLoadingOfficials] = useState<boolean>(true);
   // Tracks which official rows have their credentials (notes/access key) revealed
@@ -355,77 +367,92 @@ export default function AdminPage() {
       !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
       process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
 
-    if (typeof window !== "undefined") {
-      const storedRole = localStorage.getItem("ashoka_auth_role");
-      const storedName = localStorage.getItem("ashoka_auth_name");
-      const storedDept = localStorage.getItem("ashoka_auth_dept");
-      if (storedRole === "super_admin" || storedRole === "sports_coordinator" || storedRole === "admin") {
-        setCurrentUserRole(storedRole as "super_admin" | "sports_coordinator" | "admin");
-        if (storedRole === "admin") setActiveTab("players");
-        if (storedName) setCurrentUserName(storedName);
-        if (storedDept) {
-          const matched = AITM_DEPARTMENTS.find(
-            (d) =>
-              d.code.toUpperCase() === storedDept.toUpperCase() ||
-              `dept-${d.code.toLowerCase().replace(/\./g, "")}` === storedDept.toLowerCase()
-          );
-          if (matched) setUserDepartment(matched.code);
-        }
-        setIsAuthorized(true);
-      } else if (storedRole === "scorer") {
-        setIsAuthorized(false);
-      }
-    }
-
     async function verifySupabaseSession() {
       if (!hasSupabaseUrl) {
         setHasAuthSession(false);
+        setIsAuthorized(false);
         return;
       }
       try {
         const { data } = await supabase.auth.getSession();
         const sessionUser = data?.session?.user || null;
-        setHasAuthSession(!!sessionUser);
 
-        if (sessionUser) {
-          const { data: roleRow } = await (supabase as any)
-            .from("user_roles")
-            .select("role, approval_status, full_name, department_id")
-            .or(`user_id.eq.${sessionUser.id},email.eq.${sessionUser.email}`)
-            .eq("approval_status", "approved")
-            .maybeSingle();
+        if (!sessionUser) {
+          setHasAuthSession(false);
+          setIsAuthorized(false);
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("ashoka_auth_role");
+            localStorage.removeItem("ashoka_auth_name");
+            localStorage.removeItem("ashoka_auth_dept");
+          }
+          return;
+        }
 
-          if (roleRow) {
-            if (
-              roleRow.role === "super_admin" ||
-              roleRow.role === "sports_coordinator" ||
-              roleRow.role === "admin"
-            ) {
-              setCurrentUserRole(roleRow.role);
-              if (roleRow.role === "admin") setActiveTab("players");
-              if (roleRow.full_name) setCurrentUserName(roleRow.full_name);
-              if (roleRow.department_id) {
-                const matched = AITM_DEPARTMENTS.find(
-                  (d) =>
-                    d.code.toUpperCase() === String(roleRow.department_id).toUpperCase() ||
-                    `dept-${d.code.toLowerCase().replace(/\./g, "")}` ===
-                      String(roleRow.department_id).toLowerCase()
-                );
-                if (matched) {
-                  setUserDepartment(matched.code);
-                  if (typeof window !== "undefined") {
-                    localStorage.setItem("ashoka_auth_dept", matched.code);
-                  }
-                }
+        setHasAuthSession(true);
+        const resolvedEmail = (sessionUser.email || "").trim().toLowerCase();
+        const { data: roleRow, error: roleErr } = await (supabase as any)
+          .from("user_roles")
+          .select("id, user_id, role, approval_status, full_name, department_id")
+          .or(`user_id.eq.${sessionUser.id},email.ilike.${resolvedEmail}`)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (roleErr || !roleRow) {
+          setIsAuthorized(false);
+          setAuthGateMessage(
+            "Your account is signed in, but does not have an assigned official role in Supabase."
+          );
+          return;
+        }
+
+        if (roleRow.approval_status !== "approved") {
+          setIsAuthorized(false);
+          setAuthGateMessage(
+            roleRow.approval_status === "pending"
+              ? `Your access request (${String(roleRow.role || "").toUpperCase()}) is currently pending Super Admin / SAC Convenor approval.`
+              : `Your access request (${String(roleRow.role || "").toUpperCase()}) is not approved for administrative access.`
+          );
+          return;
+        }
+
+        if (
+          roleRow.role === "super_admin" ||
+          roleRow.role === "sports_coordinator" ||
+          roleRow.role === "admin"
+        ) {
+          setCurrentUserRole(roleRow.role);
+          if (roleRow.role === "admin") setActiveTab("players");
+          if (roleRow.full_name) setCurrentUserName(roleRow.full_name);
+          if (roleRow.department_id) {
+            const matched = AITM_DEPARTMENTS.find(
+              (d) =>
+                d.code.toUpperCase() === String(roleRow.department_id).toUpperCase() ||
+                `dept-${d.code.toLowerCase().replace(/\./g, "")}` ===
+                  String(roleRow.department_id).toLowerCase()
+            );
+            if (matched) {
+              setUserDepartment(matched.code);
+              if (typeof window !== "undefined") {
+                localStorage.setItem("ashoka_auth_dept", matched.code);
               }
-              setIsAuthorized(true);
-            } else if (roleRow.role === "scorer") {
-              setIsAuthorized(false);
             }
           }
+          if (typeof window !== "undefined") {
+            localStorage.setItem("ashoka_auth_role", roleRow.role);
+            if (roleRow.full_name) localStorage.setItem("ashoka_auth_name", roleRow.full_name);
+          }
+          setAuthGateMessage(null);
+          setIsAuthorized(true);
+        } else {
+          setIsAuthorized(false);
+          setAuthGateMessage(
+            "Scorer accounts do not have access to the Admin Console. Please use the Live Scorer Panel."
+          );
         }
       } catch {
         setHasAuthSession(false);
+        setIsAuthorized(false);
       }
     }
 
@@ -697,26 +724,153 @@ export default function AdminPage() {
     };
   }, []);
 
-  // Quick switch role in Demo mode
-  const handleSwitchRole = (newRole: "super_admin" | "sports_coordinator" | "admin") => {
-    setCurrentUserRole(newRole);
-    const label =
-      newRole === "super_admin"
-        ? "Super Admin"
-        : newRole === "sports_coordinator"
-        ? "Sports Coordinator"
-        : "Department Coordinator";
-    if (newRole === "admin" && activeTab === "fixtures") {
-      setActiveTab("players");
-    } else if (newRole !== "admin" && activeTab === "players") {
-      setActiveTab("fixtures");
+  const isValidAdminEmail = (value: string) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+
+  const handleAdminSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminLoginError(null);
+    setAdminLoginWarning(null);
+    setAdminLoginSuccess(null);
+
+    const email = adminLoginEmail.trim().toLowerCase();
+    const password = adminLoginPassword;
+
+    if (!email || !password) {
+      setAdminLoginError("Please enter both your official email and password.");
+      return;
     }
-    if (typeof window !== "undefined") {
-      localStorage.setItem("ashoka_auth_role", newRole);
-      localStorage.setItem("ashoka_auth_name", label);
+    if (!isValidAdminEmail(email)) {
+      setAdminLoginError("Please enter a valid registered email address.");
+      return;
     }
-    setCurrentUserName(label);
-    showSuccess(`Switched demo view to: ${label}`);
+
+    setAdminLoginLoading(true);
+    try {
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (authError) throw authError;
+      if (!authData.user) throw new Error("Unable to retrieve authenticated session.");
+
+      const resolvedEmail = (authData.user.email || email).trim().toLowerCase();
+      const { data: roleRow, error: roleError } = await (supabase as any)
+        .from("user_roles")
+        .select("id, user_id, role, approval_status, full_name, department_id, email")
+        .or(`user_id.eq.${authData.user.id},email.ilike.${resolvedEmail}`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (roleError || !roleRow) {
+        await supabase.auth.signOut();
+        setAdminLoginWarning(
+          "Account authenticated, but this email is not registered with an active official role. Please request access on the Login page or contact the SAC Convenor."
+        );
+        setAdminLoginLoading(false);
+        return;
+      }
+
+      if (roleRow.approval_status === "pending") {
+        await supabase.auth.signOut();
+        setAdminLoginWarning(
+          `Your access request as "${String(roleRow.role || "").toUpperCase()}" is currently PENDING approval from the Super Admin / SAC Convenor.`
+        );
+        setAdminLoginLoading(false);
+        return;
+      }
+
+      if (roleRow.approval_status === "rejected") {
+        await supabase.auth.signOut();
+        setAdminLoginError(
+          `Your access request for role "${String(roleRow.role || "").toUpperCase()}" was REJECTED by college administration.`
+        );
+        setAdminLoginLoading(false);
+        return;
+      }
+
+      if (
+        roleRow.role !== "super_admin" &&
+        roleRow.role !== "sports_coordinator" &&
+        roleRow.role !== "admin"
+      ) {
+        await supabase.auth.signOut();
+        setAdminLoginWarning(
+          "Scorer accounts cannot access the Admin Console. Please sign in at /scorer instead."
+        );
+        setAdminLoginLoading(false);
+        return;
+      }
+
+      if (!roleRow.user_id && roleRow.id) {
+        await (supabase as any)
+          .from("user_roles")
+          .update({ user_id: authData.user.id })
+          .eq("id", roleRow.id);
+      }
+
+      let resolvedDept = "CSE";
+      if (roleRow.department_id) {
+        const matched = AITM_DEPARTMENTS.find(
+          (d) =>
+            d.code.toUpperCase() === String(roleRow.department_id).toUpperCase() ||
+            `dept-${d.code.toLowerCase().replace(/\./g, "")}` ===
+              String(roleRow.department_id).toLowerCase()
+        );
+        if (matched) resolvedDept = matched.code;
+      }
+
+      if (typeof window !== "undefined") {
+        localStorage.setItem("ashoka_auth_role", roleRow.role);
+        localStorage.setItem("ashoka_auth_name", roleRow.full_name || "Official");
+        localStorage.setItem("ashoka_auth_dept", resolvedDept);
+        window.dispatchEvent(new Event("ashoka_auth_updated"));
+      }
+
+      setCurrentUserRole(roleRow.role);
+      if (roleRow.role === "admin") setActiveTab("players");
+      else setActiveTab("fixtures");
+      setCurrentUserName(roleRow.full_name || "Official");
+      setUserDepartment(resolvedDept);
+      setAuthGateMessage(null);
+      setHasAuthSession(true);
+      setIsAuthorized(true);
+      setAdminLoginPassword("");
+    } catch (err: any) {
+      setAdminLoginError(err?.message || "Invalid email or password.");
+    } finally {
+      setAdminLoginLoading(false);
+    }
+  };
+
+  const handleAdminForgotPassword = async () => {
+    setAdminLoginError(null);
+    setAdminLoginWarning(null);
+    setAdminLoginSuccess(null);
+
+    const email = adminLoginEmail.trim().toLowerCase();
+    if (!email || !isValidAdminEmail(email)) {
+      setAdminLoginError("Enter your registered official email address above to receive a password reset link.");
+      return;
+    }
+
+    setAdminResetSending(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) throw error;
+      setAdminLoginSuccess(
+        `Password reset link sent to ${email}. Please check your inbox and spam folder.`
+      );
+      setShowAdminForgotPassword(false);
+    } catch (err: any) {
+      setAdminLoginError(err?.message || "Could not send password reset email.");
+    } finally {
+      setAdminResetSending(false);
+    }
   };
 
   const addAuditLog = async (
@@ -3115,48 +3269,168 @@ export default function AdminPage() {
   const pendingScorerCount = pendingRequests.filter((o) => o.role === "scorer").length;
   const approvedOfficials = officialsList.filter((o) => o.approval_status === "approved");
 
-  if (!isAuthorized) {
+  if (hasAuthSession === null) {
     return (
       <div className="min-h-[75vh] flex items-center justify-center p-6 bg-[#F8FAFC]">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-8 shadow-xs text-center space-y-4">
-          <div className="w-12 h-12 rounded-xl bg-red-100 text-red-600 flex items-center justify-center mx-auto shadow-xs">
-            <Lock className="w-6 h-6" />
+        <div className="flex flex-col items-center gap-3 text-slate-600">
+          <Loader2 className="w-7 h-7 animate-spin text-[#1E3A8A]" />
+          <p className="text-xs font-semibold">Verifying official Supabase session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthorized || !hasAuthSession) {
+    return (
+      <div className="min-h-[78vh] flex items-center justify-center p-4 sm:p-6 bg-[#F8FAFC]">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[#E2E8F0] p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="text-center space-y-2">
+            <div className="w-12 h-12 rounded-xl bg-blue-50 text-[#1E3A8A] border border-blue-200 flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h2 className="text-xl font-extrabold text-[#0F172A] tracking-tight">
+              Official Sign-In Required
+            </h2>
+            <p className="text-xs text-[#475569] leading-relaxed">
+              The Admin &amp; Coordinator Console is restricted to approved Sports Coordinators, Department Coordinators, and the SAC Convenor (Super Admin).
+            </p>
           </div>
-          <h2 className="text-xl font-extrabold text-[#0F172A]">
-            Administrative Clearance Required
-          </h2>
-          <p className="text-xs text-[#475569] leading-relaxed">
-            The Admin Console is restricted to approved Department Sports Coordinators (Admins) and the Super Admin.
-          </p>
-          <div className="pt-2 flex flex-col gap-2">
-            <Link
-              href="/login"
-              className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#1E3A8A]/90 transition-colors shadow-xs"
-            >
-              Sign In with Official Credentials
+
+          {authGateMessage && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{authGateMessage}</span>
+            </div>
+          )}
+
+          {adminLoginError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{adminLoginError}</span>
+            </div>
+          )}
+
+          {adminLoginWarning && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{adminLoginWarning}</span>
+            </div>
+          )}
+
+          {adminLoginSuccess && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>{adminLoginSuccess}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleAdminSignIn} className="space-y-3.5">
+            <div className="space-y-1">
+              <label
+                htmlFor="admin-login-email"
+                className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+              >
+                Official Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="admin-login-email"
+                  type="email"
+                  required
+                  value={adminLoginEmail}
+                  onChange={(e) => setAdminLoginEmail(e.target.value)}
+                  placeholder="coordinator@aitm.ac.in"
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                />
+              </div>
+            </div>
+
+            {!showAdminForgotPassword && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="admin-login-password"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-600"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAdminForgotPassword(true);
+                      setAdminLoginError(null);
+                      setAdminLoginWarning(null);
+                    }}
+                    className="text-[11px] font-semibold text-[#1E3A8A] hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="admin-login-password"
+                    type="password"
+                    required
+                    value={adminLoginPassword}
+                    onChange={(e) => setAdminLoginPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {showAdminForgotPassword ? (
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  disabled={adminResetSending}
+                  onClick={handleAdminForgotPassword}
+                  className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#1E3A8A]/90 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {adminResetSending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Sending Reset Link...
+                    </>
+                  ) : (
+                    "Send Password Reset Email"
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAdminForgotPassword(false)}
+                  className="w-full py-2 px-4 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50 transition-colors"
+                >
+                  Back to Password Sign-In
+                </button>
+              </div>
+            ) : (
+              <button
+                type="submit"
+                disabled={adminLoginLoading}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#1E3A8A]/90 transition-colors shadow-xs flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {adminLoginLoading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Signing In...
+                  </>
+                ) : (
+                  "Sign In as Official"
+                )}
+              </button>
+            )}
+          </form>
+
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+            <Link href="/login" className="text-slate-500 hover:text-[#1E3A8A] font-semibold">
+              Need an account? Request Access
             </Link>
-            <button
-              onClick={() => {
-                if (typeof window !== "undefined") {
-                  localStorage.setItem("ashoka_auth_role", "super_admin");
-                  localStorage.setItem(
-                    "ashoka_auth_name",
-                    "Super Admin"
-                  );
-                }
-                setCurrentUserRole("super_admin");
-                setCurrentUserName("Super Admin");
-                setIsAuthorized(true);
-              }}
-              className="w-full py-2.5 px-4 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold hover:bg-amber-100 transition-colors"
-            >
-              Enter Using Demo Super Admin View
-            </button>
-            <Link
-              href="/"
-              className="text-xs text-[#1E3A8A] hover:underline pt-1 font-semibold"
-            >
-              ← Return to Public Live Scores
+            <Link href="/" className="text-[#1E3A8A] hover:underline font-semibold">
+              ← Live Scores
             </Link>
           </div>
         </div>
@@ -3218,52 +3492,11 @@ export default function AdminPage() {
                 : `DEPT COORDINATOR (${userDepartment})`}
             </span>
           </div>
-          {/* Quick Demo Role Switcher */}
-          <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
-            <span className="font-semibold">Demo Role:</span>
-            {(
-              [
-                { id: "super_admin", label: "Super Admin" },
-                { id: "sports_coordinator", label: "Sports Coord" },
-                { id: "admin", label: "Dept Coord" },
-              ] as const
-            ).map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => handleSwitchRole(r.id)}
-                className={`font-bold hover:underline ${
-                  currentUserRole === r.id ? "text-[#1E3A8A] underline" : "text-slate-500"
-                }`}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
 
-      {/* Supabase Cloud Connection & Setup Helper */}
-      <SupabaseStatusBanner mode="admin" />
-
-      {/* Active Supabase Auth Warning Banner if unauthenticated */}
-      {hasAuthSession === false && (
-        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-extrabold">Official Supabase Sign-In Required for Live Database Changes:</span>{" "}
-              You are viewing this page without an active authenticated Supabase session. Creating fixtures or updating live statuses will be blocked by Row-Level Security until you sign in.
-            </div>
-          </div>
-          <Link
-            href="/login"
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-[#1E3A8A] text-white font-bold hover:bg-[#1E3A8A]/90 transition-colors text-center"
-          >
-            Sign In as Official
-          </Link>
-        </div>
-      )}
+      {/* Supabase Cloud Connection & Setup Helper (Super Admin Only) */}
+      {currentUserRole === "super_admin" && <SupabaseStatusBanner mode="admin" />}
 
       {/* Error Toast / Alert */}
       {errorNotification && (
