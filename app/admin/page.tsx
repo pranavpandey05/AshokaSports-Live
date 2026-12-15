@@ -292,6 +292,20 @@ export default function AdminPage() {
   const [fixTotalOvers, setFixTotalOvers] = useState<number>(10);
   const [squadEditorMatchId, setSquadEditorMatchId] = useState<string | null>(null);
 
+  // Record Completed Match (Past Result) form state (Sports Coordinator & Super Admin)
+  const [pastBracketGender, setPastBracketGender] = useState<"boys" | "girls">("boys");
+  const [pastSportName, setPastSportName] = useState(AITM_SPORTS[0].name);
+  const [pastStage, setPastStage] = useState<string>("League");
+  const [pastDateTime, setPastDateTime] = useState<string>(() => getDefaultLocalDateTime());
+  const [pastVenue, setPastVenue] = useState("Main Campus Ground, Pitch #1");
+  const [pastTeamA, setPastTeamA] = useState("CSE");
+  const [pastTeamB, setPastTeamB] = useState("ME");
+  const [pastTeamAScore, setPastTeamAScore] = useState("");
+  const [pastTeamBScore, setPastTeamBScore] = useState("");
+  const [pastWinnerSide, setPastWinnerSide] = useState<"A" | "B" | "draw">("A");
+  const [pastResultNote, setPastResultNote] = useState("");
+  const [isRecordingPastMatch, setIsRecordingPastMatch] = useState<boolean>(false);
+
   // Smart Knockout Draw Generator state
   const [drawSportName, setDrawSportName] = useState(AITM_SPORTS[0].name);
   const [drawBracketGender, setDrawBracketGender] = useState<"boys" | "girls">("boys");
@@ -1384,6 +1398,260 @@ export default function AdminPage() {
       showError(err?.message || "Unexpected error while creating fixture.");
     } finally {
       setIsCreatingFixture(false);
+    }
+  };
+
+  // Record an already-completed past match directly (status = 'completed', is_locked = true)
+  const handleRecordCompletedMatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (currentUserRole !== "super_admin" && currentUserRole !== "sports_coordinator") {
+      showError("Only Sports Coordinators or Super Admin can record completed matches.");
+      return;
+    }
+
+    if (pastTeamA === pastTeamB) {
+      showError("Team A and Team B must be different departments.");
+      return;
+    }
+
+    const parsedDate = new Date(
+      pastDateTime.includes("T") ? pastDateTime : pastDateTime.replace(" ", "T")
+    );
+    if (isNaN(parsedDate.getTime())) {
+      showError("Please enter a valid past match date & time.");
+      return;
+    }
+
+    const scoreA = pastTeamAScore.trim();
+    const scoreB = pastTeamBScore.trim();
+    if (!scoreA || !scoreB) {
+      showError("Please enter final scores for both Team A and Team B.");
+      return;
+    }
+
+    const hasSupabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL.startsWith("http");
+
+    if (!hasSupabaseUrl || !navigator.onLine) {
+      showError("Cannot save completed match: Supabase URL is not configured or device is offline.");
+      return;
+    }
+
+    setIsRecordingPastMatch(true);
+    setErrorNotification(null);
+
+    try {
+      const targetSport = sportsList.find(
+        (s) => s.name.toLowerCase() === pastSportName.toLowerCase() || s.id === pastSportName
+      );
+      const resolvedSportId = targetSport
+        ? targetSport.id
+        : `sport-${pastSportName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
+      const teamAId =
+        deptIdByCode[pastTeamA.toUpperCase()] ||
+        `dept-${pastTeamA.toLowerCase().replace(/\./g, "")}`;
+      const teamBId =
+        deptIdByCode[pastTeamB.toUpperCase()] ||
+        `dept-${pastTeamB.toLowerCase().replace(/\./g, "")}`;
+
+      const winnerId =
+        pastWinnerSide === "A" ? teamAId : pastWinnerSide === "B" ? teamBId : null;
+      const loserId =
+        pastWinnerSide === "A" ? teamBId : pastWinnerSide === "B" ? teamAId : null;
+      const winnerCode =
+        pastWinnerSide === "A" ? pastTeamA : pastWinnerSide === "B" ? pastTeamB : null;
+      const loserCode =
+        pastWinnerSide === "A" ? pastTeamB : pastWinnerSide === "B" ? pastTeamA : null;
+
+      const trimmedNote =
+        pastResultNote.trim() ||
+        (winnerCode ? `${winnerCode} won (${scoreA} - ${scoreB})` : `Match Tied / Draw (${scoreA} - ${scoreB})`);
+
+      const sportKey = normalizeSportKey(pastSportName);
+      const pastMatchState = {
+        pastResult: true,
+        sport: sportKey,
+        teamAScore: scoreA,
+        teamBScore: scoreB,
+        resultNote: trimmedNote,
+        recordedBy: currentUserName,
+        recordedAt: new Date().toISOString(),
+      };
+
+      const baseInsertPayload: Record<string, any> = {
+        sport_id: resolvedSportId,
+        bracket_gender: pastBracketGender,
+        stage_label: pastStage.trim() || "League",
+        team_a_id: teamAId,
+        team_b_id: teamBId,
+        winner_id: winnerId,
+        result_note: trimmedNote,
+        venue: pastVenue.trim() || "Main Campus Ground",
+        scheduled_at: parsedDate.toISOString(),
+        status: "completed",
+        team_a_score: scoreA,
+        team_b_score: scoreB,
+        is_locked: true,
+      };
+
+      let { data: insertedMatch, error } = await (supabase as any)
+        .from("matches")
+        .insert({
+          ...baseInsertPayload,
+          match_state: pastMatchState,
+        })
+        .select(`
+          id,
+          bracket_gender,
+          stage_label,
+          winner_id,
+          result_note,
+          team_a_score,
+          team_b_score,
+          venue,
+          scheduled_at,
+          status,
+          is_locked,
+          match_state,
+          sport:sports(name),
+          team_a:departments!matches_team_a_id_fkey(short_code),
+          team_b:departments!matches_team_b_id_fkey(short_code)
+        `)
+        .single();
+
+      if (error && isMissingMatchColumnError(error)) {
+        const fallbackInsert = await (supabase as any)
+          .from("matches")
+          .insert(baseInsertPayload)
+          .select(`
+            id,
+            bracket_gender,
+            stage_label,
+            winner_id,
+            result_note,
+            team_a_score,
+            team_b_score,
+            venue,
+            scheduled_at,
+            status,
+            is_locked,
+            sport:sports(name),
+            team_a:departments!matches_team_a_id_fkey(short_code),
+            team_b:departments!matches_team_b_id_fkey(short_code)
+          `)
+          .single();
+        insertedMatch = fallbackInsert.data;
+        error = fallbackInsert.error;
+      }
+
+      if (error) {
+        showError(`Failed to record completed match: ${error.message}`);
+        return;
+      }
+
+      // Sync 10 / 8 / 5 podium points automatically if this past result is a Final or 3rd Place Match
+      const stageLower = pastStage.toLowerCase();
+      if (winnerId && loserId && winnerCode && loserCode) {
+        if (
+          stageLower.includes("final") &&
+          !stageLower.includes("semi") &&
+          !stageLower.includes("quarter")
+        ) {
+          await (supabase as any).from("podium_results").upsert(
+            [
+              {
+                sport_id: resolvedSportId,
+                bracket_gender: pastBracketGender,
+                position: 1,
+                department_id: winnerId,
+                athlete_name: `${winnerCode} Team`,
+                mark_metric: trimmedNote,
+                awarded_pts: 10,
+              },
+              {
+                sport_id: resolvedSportId,
+                bracket_gender: pastBracketGender,
+                position: 2,
+                department_id: loserId,
+                athlete_name: `${loserCode} Team`,
+                mark_metric: `${scoreA} vs ${scoreB}`,
+                awarded_pts: 8,
+              },
+            ],
+            { onConflict: "sport_id,bracket_gender,position" }
+          );
+        } else if (stageLower.includes("3rd") || stageLower.includes("bronze")) {
+          await (supabase as any).from("podium_results").upsert(
+            [
+              {
+                sport_id: resolvedSportId,
+                bracket_gender: pastBracketGender,
+                position: 3,
+                department_id: winnerId,
+                athlete_name: `${winnerCode} Team`,
+                mark_metric: trimmedNote,
+                awarded_pts: 5,
+              },
+            ],
+            { onConflict: "sport_id,bracket_gender,position" }
+          );
+        }
+      }
+
+      if (insertedMatch) {
+        const createdItem: AdminMatchItem = {
+          id: insertedMatch.id,
+          sport_id: resolvedSportId,
+          sport_name: insertedMatch.sport?.name || pastSportName,
+          bracket_gender: insertedMatch.bracket_gender,
+          stage_label: insertedMatch.stage_label || pastStage,
+          team_a_id: teamAId,
+          team_b_id: teamBId,
+          team_a_code: insertedMatch.team_a?.short_code || pastTeamA,
+          team_b_code: insertedMatch.team_b?.short_code || pastTeamB,
+          winner_id: insertedMatch.winner_id || winnerId,
+          result_note: insertedMatch.result_note || trimmedNote,
+          team_a_score: insertedMatch.team_a_score ?? scoreA,
+          team_b_score: insertedMatch.team_b_score ?? scoreB,
+          venue: insertedMatch.venue || pastVenue,
+          scheduled_at: insertedMatch.scheduled_at
+            ? new Date(insertedMatch.scheduled_at).toLocaleDateString() +
+              " " +
+              new Date(insertedMatch.scheduled_at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : pastDateTime,
+          status: "completed",
+          is_locked: true,
+          match_state: insertedMatch.match_state || pastMatchState,
+        };
+
+        setFixturesList((prev) => {
+          const exists = prev.some((item) => item.id === createdItem.id);
+          return exists ? prev : [createdItem, ...prev];
+        });
+
+        await addAuditLog(
+          "INSERT",
+          "matches",
+          `Recorded completed match: ${pastSportName} (${pastBracketGender}, ${pastStage}) ${pastTeamA} (${scoreA}) vs ${pastTeamB} (${scoreB}) — ${trimmedNote}`,
+          insertedMatch.id
+        );
+
+        showSuccess(
+          `Completed match recorded & locked: ${pastTeamA} vs ${pastTeamB} (${trimmedNote})`
+        );
+        setPastTeamAScore("");
+        setPastTeamBScore("");
+        setPastResultNote("");
+      }
+    } catch (err: any) {
+      showError(err?.message || "Unexpected error while recording completed match.");
+    } finally {
+      setIsRecordingPastMatch(false);
     }
   };
 
@@ -3870,6 +4138,191 @@ export default function AdminPage() {
                   </div>
                 </div>
               )}
+            </form>
+          </section>
+
+          {/* Record Completed Match (Past Result) — Direct Completed & Locked Entry */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0F172A]">
+                    Record Completed Match (Past Result)
+                  </h2>
+                  <p className="text-[11px] text-[#475569]">
+                    Log already-completed matches directly as <span className="font-bold">Completed &amp; Locked</span> without running a live timer. Finals &amp; 3rd Place results sync 10 / 8 / 5 podium points automatically.
+                  </p>
+                </div>
+              </div>
+              <span className="self-start sm:self-center inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <Lock className="w-3 h-3" />
+                Completed &amp; Locked
+              </span>
+            </div>
+
+            <form
+              onSubmit={handleRecordCompletedMatch}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs"
+            >
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Bracket Gender:</label>
+                <select
+                  value={pastBracketGender}
+                  onChange={(e) => setPastBracketGender(e.target.value as "boys" | "girls")}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  <option value="boys">Boys Bracket</option>
+                  <option value="girls">Girls Bracket</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Sport Event:</label>
+                <select
+                  value={pastSportName}
+                  onChange={(e) => setPastSportName(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  {sportsList.map((sp) => (
+                    <option key={sp.id} value={sp.name}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Round / Stage:</label>
+                <select
+                  value={pastStage}
+                  onChange={(e) => setPastStage(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  <option value="League">League</option>
+                  <option value="Round 1 (Knockout)">Round 1 (Knockout)</option>
+                  <option value="Quarterfinal">Quarterfinal</option>
+                  <option value="Semifinal">Semifinal</option>
+                  <option value="3rd Place Match">3rd Place Match (Bronze = 5 pts)</option>
+                  <option value="Final">Final (Gold = 10 pts, Silver = 8 pts)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Past Match Date / Time:</label>
+                <input
+                  type="datetime-local"
+                  value={pastDateTime}
+                  onChange={(e) => setPastDateTime(e.target.value)}
+                  required
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Venue:</label>
+                <input
+                  type="text"
+                  value={pastVenue}
+                  onChange={(e) => setPastVenue(e.target.value)}
+                  placeholder="Main Campus Ground, Pitch #1"
+                  required
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Team A:</label>
+                <select
+                  value={pastTeamA}
+                  onChange={(e) => setPastTeamA(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  {AITM_DEPARTMENTS.map((d) => (
+                    <option key={d.code} value={d.code}>
+                      {d.code} — {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Team B:</label>
+                <select
+                  value={pastTeamB}
+                  onChange={(e) => setPastTeamB(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  {AITM_DEPARTMENTS.map((d) => (
+                    <option key={d.code} value={d.code}>
+                      {d.code} — {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Winner Department:</label>
+                <select
+                  value={pastWinnerSide}
+                  onChange={(e) => setPastWinnerSide(e.target.value as "A" | "B" | "draw")}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                >
+                  <option value="A">{pastTeamA} (Team A)</option>
+                  <option value="B">{pastTeamB} (Team B)</option>
+                  <option value="draw">Match Tied / Draw</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">
+                  Team A Final Score ({pastTeamA}):
+                </label>
+                <input
+                  type="text"
+                  value={pastTeamAScore}
+                  onChange={(e) => setPastTeamAScore(e.target.value)}
+                  placeholder="e.g. 112/4 or 2"
+                  required
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-mono font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">
+                  Team B Final Score ({pastTeamB}):
+                </label>
+                <input
+                  type="text"
+                  value={pastTeamBScore}
+                  onChange={(e) => setPastTeamBScore(e.target.value)}
+                  placeholder="e.g. 94/8 or 1"
+                  required
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-mono font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0F172A] mb-1">Result Note:</label>
+                <input
+                  type="text"
+                  value={pastResultNote}
+                  onChange={(e) => setPastResultNote(e.target.value)}
+                  placeholder={`e.g. ${pastWinnerSide === "B" ? pastTeamB : pastTeamA} won by 18 runs`}
+                  className="w-full h-9 px-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-semibold"
+                />
+              </div>
+
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={isRecordingPastMatch}
+                  className="w-full h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isRecordingPastMatch ? "Saving Result..." : "Record Completed Match"}</span>
+                </button>
+              </div>
             </form>
           </section>
 
