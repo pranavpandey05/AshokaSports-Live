@@ -47,7 +47,13 @@ export function Navbar() {
         const { data } = await supabase.auth.getSession();
         const sessionUser = data?.session?.user || null;
         if (!sessionUser) {
-          if (isMounted && typeof window !== "undefined" && !localStorage.getItem("ashoka_auth_role")) {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("ashoka_auth_role");
+            localStorage.removeItem("ashoka_auth_user");
+            localStorage.removeItem("ashoka_auth_name");
+            localStorage.removeItem("ashoka_auth_dept");
+          }
+          if (isMounted) {
             setAuthRole(null);
           }
           return;
@@ -75,10 +81,23 @@ export function Navbar() {
 
     syncSupabaseRole();
 
+    const handleAuthUpdated = () => {
+      syncSupabaseRole();
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("ashoka_auth_updated", handleAuthUpdated);
+    }
+
     try {
       const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
         if (!session) {
-          if (isMounted && typeof window !== "undefined" && !localStorage.getItem("ashoka_auth_role")) {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("ashoka_auth_role");
+            localStorage.removeItem("ashoka_auth_user");
+            localStorage.removeItem("ashoka_auth_name");
+            localStorage.removeItem("ashoka_auth_dept");
+          }
+          if (isMounted) {
             setAuthRole(null);
           }
         } else {
@@ -87,11 +106,17 @@ export function Navbar() {
       });
       return () => {
         isMounted = false;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("ashoka_auth_updated", handleAuthUpdated);
+        }
         authListener?.subscription?.unsubscribe();
       };
     } catch {
       return () => {
         isMounted = false;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("ashoka_auth_updated", handleAuthUpdated);
+        }
       };
     }
   }, [pathname]);
@@ -100,6 +125,9 @@ export function Navbar() {
     if (typeof window !== "undefined") {
       localStorage.removeItem("ashoka_auth_role");
       localStorage.removeItem("ashoka_auth_user");
+      localStorage.removeItem("ashoka_auth_name");
+      localStorage.removeItem("ashoka_auth_dept");
+      window.dispatchEvent(new Event("ashoka_auth_updated"));
     }
     try {
       await supabase.auth.signOut();

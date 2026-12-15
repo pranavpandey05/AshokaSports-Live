@@ -710,7 +710,19 @@ export default function AdminPage() {
       }
     } catch {}
 
+    const { data: authSub } = hasSupabaseUrl
+      ? supabase.auth.onAuthStateChange((_event, session) => {
+          if (!session?.user) {
+            setHasAuthSession(false);
+            setIsAuthorized(false);
+          } else {
+            verifySupabaseSession();
+          }
+        })
+      : { data: { subscription: null } };
+
     return () => {
+      authSub?.subscription?.unsubscribe();
       if (roleChannel) {
         try {
           supabase.removeChannel(roleChannel);
@@ -2310,10 +2322,10 @@ export default function AdminPage() {
     showSuccess(`Walkover declared! ${winnerCode} advances automatically.`);
   };
 
-  // Delete fixture (Super Admin / Admin)
+  // Delete fixture (Super Admin / Sports Coordinator)
   const handleDeleteFixture = async (matchId: string) => {
-    if (currentUserRole !== "super_admin" && currentUserRole !== "admin") {
-      showError("Only Admin or Super Admin can remove fixtures.");
+    if (currentUserRole !== "super_admin" && currentUserRole !== "sports_coordinator") {
+      showError("Only Sports Coordinators or Super Admin can remove fixtures.");
       return;
     }
 

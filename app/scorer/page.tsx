@@ -162,21 +162,29 @@ export default function ScorerPage() {
 
     if (typeof window !== "undefined") {
       const storedRole = localStorage.getItem("ashoka_auth_role");
-      if (storedRole && ["scorer", "admin", "super_admin"].includes(storedRole)) {
+      if (storedRole && ["scorer", "admin", "sports_coordinator", "super_admin"].includes(storedRole)) {
         setAuthRole(storedRole);
         setIsAuthorized(true);
       }
     }
 
     async function verifySupabaseScorerRole() {
-      if (!hasSupabaseUrl) return;
+      if (!hasSupabaseUrl) {
+        if (isMounted) setIsAuthorized(false);
+        return;
+      }
       try {
         const { data } = await supabase.auth.getSession();
         const sessionUser = data?.session?.user || null;
         if (!sessionUser) {
-          const storedRole =
-            typeof window !== "undefined" ? localStorage.getItem("ashoka_auth_role") : null;
-          if (isMounted && (!storedRole || !["scorer", "admin", "super_admin"].includes(storedRole))) {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("ashoka_auth_role");
+            localStorage.removeItem("ashoka_auth_user");
+            localStorage.removeItem("ashoka_auth_name");
+            localStorage.removeItem("ashoka_auth_dept");
+          }
+          if (isMounted) {
+            setAuthRole(null);
             setIsAuthorized(false);
           }
           return;
@@ -203,6 +211,8 @@ export default function ScorerPage() {
           if (typeof window !== "undefined") {
             localStorage.setItem("ashoka_auth_role", roleRow.role);
           }
+        } else if (isMounted) {
+          setIsAuthorized(false);
         }
       } catch {
         // Keep existing local state on transient network failure
@@ -1020,22 +1030,8 @@ export default function ScorerPage() {
               href="/login"
               className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#1E3A8A]/90 transition-colors shadow-xs"
             >
-              Sign In with Volunteer Account
+              Sign In with Official Email
             </Link>
-            <button
-              onClick={() => {
-                if (typeof window !== "undefined") {
-                  localStorage.setItem("ashoka_auth_role", "scorer");
-                  localStorage.setItem("ashoka_auth_user", "volunteer.scorer@ashoka.edu.in");
-                  localStorage.setItem("ashoka_auth_name", "Ground Volunteer Scorer");
-                }
-                setAuthRole("scorer");
-                setIsAuthorized(true);
-              }}
-              className="w-full py-2.5 px-4 rounded-lg bg-red-50 text-red-900 border border-red-200 text-xs font-bold hover:bg-red-100 transition-colors"
-            >
-              Enter Using Demo Volunteer Scorer View
-            </button>
             <Link
               href="/"
               className="text-xs text-[#1E3A8A] hover:underline pt-1 font-semibold"
