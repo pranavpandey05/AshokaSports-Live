@@ -112,7 +112,7 @@ export default function LoginPage() {
       if (!roleRows || !allowedRoles.includes(roleRows.role)) {
         await supabase.auth.signOut();
         setWarningMsg(
-          "Account authenticated, but this email is not registered with an active official role. Please submit an Access Request or contact the SAC Convenor."
+          "Account authenticated, but this email is not registered with an active official role. Please submit an Access Request or contact the Super Admin."
         );
         setIsLoading(false);
         return;

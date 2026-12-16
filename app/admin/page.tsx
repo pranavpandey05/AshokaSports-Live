@@ -424,7 +424,7 @@ export default function AdminPage() {
           setIsAuthorized(false);
           setAuthGateMessage(
             roleRow.approval_status === "pending"
-              ? `Your access request (${String(roleRow.role || "").toUpperCase()}) is currently pending Super Admin / SAC Convenor approval.`
+              ? `Your access request (${String(roleRow.role || "").toUpperCase()}) is currently pending Super Admin approval.`
               : `Your access request (${String(roleRow.role || "").toUpperCase()}) is not approved for administrative access.`
           );
           return;
@@ -793,7 +793,7 @@ export default function AdminPage() {
       if (roleError || !roleRow) {
         await supabase.auth.signOut();
         setAdminLoginWarning(
-          "Account authenticated, but this email is not registered with an active official role. Please request access on the Login page or contact the SAC Convenor."
+          "Account authenticated, but this email is not registered with an active official role. Please request access on the Login page or contact the Super Admin."
         );
         setAdminLoginLoading(false);
         return;
@@ -802,7 +802,7 @@ export default function AdminPage() {
       if (roleRow.approval_status === "pending") {
         await supabase.auth.signOut();
         setAdminLoginWarning(
-          `Your access request as "${String(roleRow.role || "").toUpperCase()}" is currently PENDING approval from the Super Admin / SAC Convenor.`
+          `Your access request as "${String(roleRow.role || "").toUpperCase()}" is currently PENDING approval from the Super Admin.`
         );
         setAdminLoginLoading(false);
         return;
@@ -933,10 +933,10 @@ export default function AdminPage() {
     }
   };
 
-  // Handle Approve Role (Super Admin can approve Admin/Scorer; Admin can approve Scorer only)
+  // Handle Approve Role (Super Admin can approve Sports Coord/Admin/Scorer; Admin can approve Scorer only)
   const handleApproveRole = async (targetId: string, targetRole: string) => {
-    if (targetRole === "admin" && currentUserRole !== "super_admin") {
-      alert("Unauthorized: Only the Super Admin can ratify Admin roles.");
+    if ((targetRole === "admin" || targetRole === "sports_coordinator") && currentUserRole !== "super_admin") {
+      alert("Unauthorized: Only the Super Admin can ratify Sports Coordinator or Department Coordinator roles.");
       return;
     }
 
@@ -994,8 +994,8 @@ export default function AdminPage() {
 
   // Handle Reject Role
   const handleRejectRole = async (targetId: string, targetRole: string) => {
-    if (targetRole === "admin" && currentUserRole !== "super_admin") {
-      alert("Unauthorized: Only the Super Admin can reject Admin roles.");
+    if ((targetRole === "admin" || targetRole === "sports_coordinator") && currentUserRole !== "super_admin") {
+      alert("Unauthorized: Only the Super Admin can reject Sports Coordinator or Department Coordinator roles.");
       return;
     }
 
@@ -1031,8 +1031,8 @@ export default function AdminPage() {
       alert("Super Admin account cannot be revoked.");
       return;
     }
-    if (currentUserRole !== "super_admin" && official.role === "admin") {
-      alert("Unauthorized: A Department Admin cannot revoke another Admin.");
+    if (currentUserRole !== "super_admin" && (official.role === "admin" || official.role === "sports_coordinator")) {
+      alert("Unauthorized: Only the Super Admin can revoke Sports Coordinator or Department Coordinator access.");
       return;
     }
 
@@ -3545,7 +3545,9 @@ export default function AdminPage() {
   };
 
   const pendingRequests = officialsList.filter((o) => o.approval_status === "pending");
-  const pendingAdminCount = pendingRequests.filter((o) => o.role === "admin").length;
+  const pendingAdminCount = pendingRequests.filter(
+    (o) => o.role === "admin" || o.role === "sports_coordinator"
+  ).length;
   const pendingScorerCount = pendingRequests.filter((o) => o.role === "scorer").length;
   const approvedOfficials = officialsList.filter((o) => o.approval_status === "approved");
 
@@ -3572,7 +3574,7 @@ export default function AdminPage() {
               Official Sign-In Required
             </h2>
             <p className="text-xs text-[#475569] leading-relaxed">
-              The Admin &amp; Coordinator Console is restricted to approved Sports Coordinators, Department Coordinators, and the SAC Convenor (Super Admin).
+              The Admin &amp; Coordinator Console is restricted to approved Sports Coordinators, Department Coordinators, and the Super Admin.
             </p>
           </div>
 
@@ -6597,9 +6599,9 @@ export default function AdminPage() {
                       }
                       className="w-1/2 px-2 py-2 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0F172A] bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
                     >
-                      <option value="scorer">Scorer</option>
-                      <option value="admin">Dept Coord</option>
-                      <option value="sports_coordinator">Sports Coord</option>
+                      <option value="scorer">Ground Scorer</option>
+                      <option value="admin">Department Coordinator</option>
+                      <option value="sports_coordinator">Sports Coordinator</option>
                     </select>
                     <select
                       value={newOfficialDept}
@@ -6692,9 +6694,11 @@ export default function AdminPage() {
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
                     {pendingRequests.map((req) => {
-                      const isAdminRole = req.role === "admin";
+                      const requiresSuperAdmin =
+                        req.role === "admin" || req.role === "sports_coordinator";
                       const canApprove =
-                        currentUserRole === "super_admin" || (!isAdminRole && currentUserRole === "admin");
+                        currentUserRole === "super_admin" ||
+                        (!requiresSuperAdmin && currentUserRole === "admin");
 
                       return (
                         <tr key={req.id} className="hover:bg-slate-50/70 transition-colors">
@@ -6712,12 +6716,18 @@ export default function AdminPage() {
                           <td className="py-3.5 px-3">
                             <span
                               className={`px-2 py-0.5 rounded text-[11px] font-extrabold uppercase ${
-                                req.role === "admin"
+                                req.role === "sports_coordinator"
+                                  ? "bg-emerald-100 text-emerald-900 border border-emerald-200"
+                                  : req.role === "admin"
                                   ? "bg-blue-100 text-blue-900 border border-blue-200"
                                   : "bg-red-100 text-red-900 border border-red-200"
                               }`}
                             >
-                              {req.role === "admin" ? "Admin / Coord" : "Ground Scorer"}
+                              {req.role === "sports_coordinator"
+                                ? "Sports Coordinator"
+                                : req.role === "admin"
+                                ? "Department Coordinator"
+                                : "Ground Scorer"}
                             </span>
                           </td>
                           <td className="py-3.5 px-3 text-xs text-slate-500 font-mono">
@@ -6844,6 +6854,8 @@ export default function AdminPage() {
                               className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
                                 off.role === "super_admin"
                                   ? "bg-amber-100 text-amber-900 border border-amber-300"
+                                  : off.role === "sports_coordinator"
+                                  ? "bg-emerald-100 text-emerald-900 border border-emerald-200"
                                   : off.role === "admin"
                                   ? "bg-blue-100 text-blue-900 border border-blue-200"
                                   : "bg-red-100 text-red-900 border border-red-200"
@@ -6851,8 +6863,10 @@ export default function AdminPage() {
                             >
                               {off.role === "super_admin"
                                 ? "Super Admin"
+                                : off.role === "sports_coordinator"
+                                ? "Sports Coordinator"
                                 : off.role === "admin"
-                                ? "Admin / Coord"
+                                ? "Department Coordinator"
                                 : "Ground Scorer"}
                             </span>
                           </td>
