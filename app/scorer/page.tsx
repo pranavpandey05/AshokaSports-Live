@@ -79,6 +79,19 @@ interface ScorerMatch {
   total_overs: number | null;
   match_state: any;
   current_detail: string;
+  assigned_scorer_id?: string | null;
+  assigned_scorer_email?: string | null;
+  assigned_scorer_name?: string | null;
+}
+
+interface MatchScorerRequestItem {
+  id: string;
+  match_id: string;
+  scorer_id: string;
+  scorer_email: string;
+  scorer_name?: string | null;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
 }
 
 interface ScorerPlayer {
@@ -146,12 +159,24 @@ export default function ScorerPage() {
   const [lockWinnerCode, setLockWinnerCode] = useState<string>("");
   const [lockResultNote, setLockResultNote] = useState<string>("");
 
-  // Role verification state
+  // Role & identity verification state
   const [authRole, setAuthRole] = useState<string | null>("scorer");
   const [isAuthorized, setIsAuthorized] = useState<boolean>(true);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
+  const [currentUserName, setCurrentUserName] = useState<string | null>(null);
+  const [scorerRequests, setScorerRequests] = useState<MatchScorerRequestItem[]>([]);
+  const [requestingMatchId, setRequestingMatchId] = useState<string | null>(null);
 
-  const isSuperAdmin = authRole === "super_admin";
+  const hasEmergencyScoringAccess =
+    authRole === "super_admin" || authRole === "sports_coordinator";
+  const isSuperAdmin = hasEmergencyScoringAccess;
   const activeMatch = matches.find((m) => m.id === selectedMatchId) || matches[0] || null;
+  const canScoreActiveMatch = Boolean(
+    activeMatch &&
+      (hasEmergencyScoringAccess ||
+        (currentUserId && activeMatch.assigned_scorer_id === currentUserId))
+  );
 
   // Verify auth role & monitor network online/offline state
   useEffect(() => {
@@ -190,13 +215,18 @@ export default function ScorerPage() {
           return;
         }
 
+        if (isMounted) {
+          setCurrentUserId(sessionUser.id);
+          setCurrentUserEmail((sessionUser.email || "").trim().toLowerCase() || null);
+        }
+
         const emailFilter = sessionUser.email
           ? `user_id.eq.${sessionUser.id},email.ilike.${sessionUser.email.trim().toLowerCase()}`
           : `user_id.eq.${sessionUser.id}`;
 
         const { data: roleRow } = await (supabase as any)
           .from("user_roles")
-          .select("role, approval_status")
+          .select("role, approval_status, full_name")
           .or(emailFilter)
           .eq("approval_status", "approved")
           .maybeSingle();
@@ -207,6 +237,7 @@ export default function ScorerPage() {
           ["scorer", "admin", "sports_coordinator", "super_admin"].includes(roleRow.role)
         ) {
           setAuthRole(roleRow.role);
+          setCurrentUserName(roleRow.full_name || sessionUser.email || "Official Scorer");
           setIsAuthorized(true);
           if (typeof window !== "undefined") {
             localStorage.setItem("ashoka_auth_role", roleRow.role);
@@ -258,6 +289,9 @@ export default function ScorerPage() {
               team_b_score,
               total_overs,
               match_state,
+              assigned_scorer_id,
+              assigned_scorer_email,
+              assigned_scorer_name,
               sport:sports(name, format_type),
               team_a:departments!matches_team_a_id_fkey(short_code, name, badge_color),
               team_b:departments!matches_team_b_id_fkey(short_code, name, badge_color)
@@ -309,6 +343,9 @@ export default function ScorerPage() {
               team_b_score: String(m.team_b_score ?? "0"),
               total_overs: m.total_overs ?? m.match_state?.totalOvers ?? null,
               match_state: m.match_state || null,
+              assigned_scorer_id: m.assigned_scorer_id || null,
+              assigned_scorer_email: m.assigned_scorer_email || null,
+              assigned_scorer_name: m.assigned_scorer_name || null,
               current_detail:
                 m.status === "live"
                   ? "Match underway"
@@ -324,9 +361,24 @@ export default function ScorerPage() {
         } catch {}
       }
     }
-    fetchCloudMatches();
 
-    // Supabase Realtime subscription for matches updates
+    async function fetchScorerRequests() {
+      if (!hasSupabaseUrl || !navigator.onLine) return;
+      try {
+        const { data, error } = await (supabase as any)
+          .from("match_scorer_requests")
+          .select("id, match_id, scorer_id, scorer_email, scorer_name, status, created_at")
+          .order("created_at", { ascending: false });
+        if (!error && Array.isArray(data) && isMounted) {
+          setScorerRequests(data);
+        }
+      } catch {}
+    }
+
+    fetchCloudMatches();
+    fetchScorerRequests();
+
+    // Supabase Realtime subscription for matches & scorer requests
     let channel: any = null;
     try {
       const hasSupabaseUrl =
@@ -340,6 +392,11 @@ export default function ScorerPage() {
             "postgres_changes",
             { event: "*", schema: "public", table: "matches" },
             () => fetchCloudMatches()
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "match_scorer_requests" },
+            () => fetchScorerRequests()
           )
           .subscribe();
       }
@@ -1009,6 +1066,57 @@ export default function ScorerPage() {
     setTimeout(() => setNotification(null), 5000);
   };
 
+  const handleRequestToScore = async (matchId: string) => {
+    if (!currentUserId || !currentUserEmail) {
+      setNotification("Please sign in with your official email to request match scoring access.");
+      setTimeout(() => setNotification(null), 4000);
+      return;
+    }
+
+    const alreadyPending = scorerRequests.some(
+      (r) => r.match_id === matchId && r.scorer_id === currentUserId && r.status === "pending"
+    );
+    if (alreadyPending) {
+      return;
+    }
+
+    setRequestingMatchId(matchId);
+    try {
+      const { data, error } = await (supabase as any)
+        .from("match_scorer_requests")
+        .insert({
+          match_id: matchId,
+          scorer_id: currentUserId,
+          scorer_email: currentUserEmail,
+          scorer_name: currentUserName || currentUserEmail,
+          status: "pending",
+        })
+        .select("id, match_id, scorer_id, scorer_email, scorer_name, status, created_at")
+        .single();
+
+      if (error) {
+        if (error.code === "23505") {
+          setNotification("Your request for this match is already pending approval.");
+        } else {
+          setNotification(`Could not submit request: ${error.message}`);
+        }
+        setTimeout(() => setNotification(null), 4500);
+        return;
+      }
+
+      if (data) {
+        setScorerRequests((prev) => [data, ...prev]);
+      }
+      setNotification("Scoring request submitted! Awaiting Sports Coordinator or Super Admin approval.");
+      setTimeout(() => setNotification(null), 4500);
+    } catch (err: any) {
+      setNotification(err?.message || "Failed to submit scoring request.");
+      setTimeout(() => setNotification(null), 4500);
+    } finally {
+      setRequestingMatchId(null);
+    }
+  };
+
   const currentTeamAPlayers = activeMatch ? (playersList[activeMatch.team_a_code] || []) : [];
   const currentTeamBPlayers = activeMatch ? (playersList[activeMatch.team_b_code] || []) : [];
 
@@ -1135,45 +1243,107 @@ export default function ScorerPage() {
           {/* Active Match Selector */}
           <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 shadow-xs space-y-3">
         <label className="block text-xs font-bold uppercase tracking-wider text-[#475569]">
-          {isSuperAdmin
-            ? `All Matches Across All Sports & Brackets (${matches.length} Total — Super Admin Full Access):`
-            : `Select Active / Unlocked Match to Score (${matches.filter((m) => !m.is_locked).length} Active):`}
+          {hasEmergencyScoringAccess
+            ? `All Matches Across All Sports & Brackets (${matches.length} Total — Coordinator / Super Admin Full Access):`
+            : `Upcoming & Live Matches (${matches.length} Total — Request or Score Assigned Matches):`}
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {matches.map((m) => {
             const isSelected = m.id === selectedMatchId;
-            const isBlocked = m.is_locked && !isSuperAdmin;
+            const isAssignedToMe = Boolean(currentUserId && m.assigned_scorer_id === currentUserId);
+            const isAssignedToOther = Boolean(m.assigned_scorer_id && m.assigned_scorer_id !== currentUserId);
+            const myPendingRequest = scorerRequests.some(
+              (r) => r.match_id === m.id && r.scorer_id === currentUserId && r.status === "pending"
+            );
+            const isBlocked = m.is_locked && !hasEmergencyScoringAccess;
+
             return (
-              <button
+              <div
                 key={m.id}
                 onClick={() => setSelectedMatchId(m.id)}
-                disabled={isBlocked}
-                className={`p-3.5 rounded-xl border text-left transition-all ${
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedMatchId(m.id);
+                  }
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                   isBlocked
-                    ? "bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed"
+                    ? "bg-slate-100 border-slate-200 opacity-75"
                     : isSelected
                     ? "bg-blue-50/70 border-[#1E3A8A] ring-2 ring-[#1E3A8A]/20 shadow-xs"
                     : "bg-[#F8FAFC] border-[#E2E8F0] hover:bg-white hover:border-slate-300"
                 }`}
               >
-                <div className="flex items-center justify-between text-[11px] font-bold text-[#475569] mb-1">
-                  <span>{m.sport_name} ({m.bracket_gender.toUpperCase()})</span>
-                  {m.is_locked ? (
-                    <span className="flex items-center gap-1 text-slate-500">
-                      <Lock className="w-3 h-3" /> Locked
-                    </span>
-                  ) : (
-                    <span className="text-emerald-700">Unlocked</span>
-                  )}
+                <div>
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[#475569] mb-1 gap-1.5">
+                    <span className="truncate">{m.sport_name} ({m.bracket_gender.toUpperCase()})</span>
+                    {m.is_locked ? (
+                      <span className="flex items-center gap-1 text-slate-500 shrink-0">
+                        <Lock className="w-3 h-3" /> Locked
+                      </span>
+                    ) : hasEmergencyScoringAccess ? (
+                      <span className="text-emerald-700 shrink-0">Full Access</span>
+                    ) : isAssignedToMe ? (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold shrink-0">
+                        Assigned to You
+                      </span>
+                    ) : isAssignedToOther ? (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold shrink-0">
+                        Assigned
+                      </span>
+                    ) : myPendingRequest ? (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold shrink-0">
+                        Pending Approval
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200 text-[10px] font-extrabold shrink-0">
+                        Available
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-extrabold text-sm text-[#0F172A] flex items-center justify-between">
+                    <span>{m.team_a_code} vs {m.team_b_code}</span>
+                    <span className="font-mono text-xs">{m.team_a_score} : {m.team_b_score}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-1 truncate">
+                    {m.stage_label} • {m.venue}
+                  </div>
                 </div>
-                <div className="font-extrabold text-sm text-[#0F172A] flex items-center justify-between">
-                  <span>{m.team_a_code} vs {m.team_b_code}</span>
-                  <span className="font-mono text-xs">{m.team_a_score} : {m.team_b_score}</span>
-                </div>
-                <div className="text-[10px] text-slate-500 mt-1 truncate">
-                  {m.stage_label} • {m.venue}
-                </div>
-              </button>
+
+                {!hasEmergencyScoringAccess && !m.is_locked && m.status !== "completed" && (
+                  <div className="pt-1 border-t border-slate-200/70">
+                    {isAssignedToMe ? (
+                      <span className="text-[10px] font-bold text-emerald-700">
+                        Approved — Click to Score
+                      </span>
+                    ) : isAssignedToOther ? (
+                      <span className="text-[10px] font-semibold text-slate-600 block truncate">
+                        Assigned to {m.assigned_scorer_name || m.assigned_scorer_email || "Another Scorer"}
+                      </span>
+                    ) : myPendingRequest ? (
+                      <span className="text-[10px] font-bold text-amber-700">
+                        Pending Approval
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={requestingMatchId === m.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMatchId(m.id);
+                          handleRequestToScore(m.id);
+                        }}
+                        className="w-full py-1 px-2 rounded-lg bg-[#1E3A8A] hover:bg-[#1E3A8A]/90 disabled:opacity-60 text-white text-[10px] font-bold transition-colors"
+                      >
+                        {requestingMatchId === m.id ? "Requesting..." : "Request to Score"}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
@@ -1196,7 +1366,7 @@ export default function ScorerPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            {activeMatch.is_locked && (isSuperAdmin || authRole === "admin") && (
+            {activeMatch.is_locked && hasEmergencyScoringAccess && (
               <button
                 type="button"
                 onClick={handleUnlockMatch}
@@ -1208,7 +1378,7 @@ export default function ScorerPage() {
             )}
 
             {/* Complete & Lock Match Button */}
-            {(!activeMatch.is_locked || isSuperAdmin) && (
+            {canScoreActiveMatch && (!activeMatch.is_locked || hasEmergencyScoringAccess) && (
             <button
               onClick={() => {
                 let defaultWinner = activeMatch.team_a_code;
@@ -1263,7 +1433,106 @@ export default function ScorerPage() {
           </div>
         )}
 
-        {/* Sport-Specific Live Scorer Panel */}
+        {/* Sport-Specific Live Scorer Panel (Gated by Assigned Scorer / Coordinator / Super Admin) */}
+        {!canScoreActiveMatch ? (
+          <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-6 sm:p-8 text-center space-y-3">
+            {(() => {
+              const isAssignedToOther = Boolean(
+                activeMatch.assigned_scorer_id &&
+                  activeMatch.assigned_scorer_id !== currentUserId
+              );
+              const myPendingRequest = scorerRequests.some(
+                (r) =>
+                  r.match_id === activeMatch.id &&
+                  r.scorer_id === currentUserId &&
+                  r.status === "pending"
+              );
+
+              if (activeMatch.is_locked || activeMatch.status === "completed") {
+                return (
+                  <>
+                    <Lock className="w-8 h-8 text-slate-400 mx-auto" />
+                    <h3 className="text-base font-extrabold text-[#0F172A]">
+                      Match Completed &amp; Locked
+                    </h3>
+                    <p className="text-xs text-[#475569] max-w-md mx-auto">
+                      This match has been completed and locked. Only a Sports Coordinator or Super Admin can re-open it.
+                    </p>
+                  </>
+                );
+              }
+
+              if (isAssignedToOther) {
+                return (
+                  <>
+                    <ShieldAlert className="w-8 h-8 text-slate-500 mx-auto" />
+                    <h3 className="text-base font-extrabold text-[#0F172A]">
+                      Assigned to Another Scorer
+                    </h3>
+                    <p className="text-xs text-[#475569] max-w-md mx-auto">
+                      This match is currently assigned to{" "}
+                      <span className="font-bold text-[#0F172A]">
+                        {activeMatch.assigned_scorer_name ||
+                          activeMatch.assigned_scorer_email ||
+                          "Another Official Scorer"}
+                      </span>
+                      . Scoring controls are read-only for other scorers.
+                    </p>
+                  </>
+                );
+              }
+
+              if (myPendingRequest) {
+                return (
+                  <>
+                    <Clock className="w-8 h-8 text-amber-600 mx-auto" />
+                    <h3 className="text-base font-extrabold text-amber-950">
+                      Scoring Request Pending Approval
+                    </h3>
+                    <p className="text-xs text-amber-900 max-w-md mx-auto">
+                      Your request to officiate{" "}
+                      <span className="font-bold">
+                        {activeMatch.team_a_code} vs {activeMatch.team_b_code}
+                      </span>{" "}
+                      has been sent. Once a Sports Coordinator or Super Admin approves it, the live scoring console will unlock automatically.
+                    </p>
+                  </>
+                );
+              }
+
+              return (
+                <>
+                  <Radio className="w-8 h-8 text-[#1E3A8A] mx-auto" />
+                  <h3 className="text-base font-extrabold text-[#0F172A]">
+                    Scorer Approval Required for This Match
+                  </h3>
+                  <p className="text-xs text-[#475569] max-w-md mx-auto">
+                    No scorer is assigned to{" "}
+                    <span className="font-bold text-[#0F172A]">
+                      {activeMatch.team_a_code} vs {activeMatch.team_b_code}
+                    </span>{" "}
+                    yet. Submit a request to unlock live scoring controls once approved by a Sports Coordinator or Super Admin.
+                  </p>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={requestingMatchId === activeMatch.id}
+                      onClick={() => handleRequestToScore(activeMatch.id)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1E3A8A] hover:bg-[#1E3A8A]/90 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-sm"
+                    >
+                      <span>
+                        {requestingMatchId === activeMatch.id
+                          ? "Submitting Request..."
+                          : "Request to Score This Match"}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        ) : (
+        <>
         {(() => {
           const sportKey = normalizeSportKey(activeMatch.sport_name);
           if (sportKey === "cricket") {
@@ -1545,6 +1814,8 @@ export default function ScorerPage() {
             </div>
           );
         })()}
+        </>
+        )}
       </section>
 
       {/* Lineup Manager & Quick Student Athlete Registration */}

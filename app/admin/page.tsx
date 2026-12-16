@@ -164,6 +164,20 @@ export default function AdminPage() {
   const [notification, setNotification] = useState<string | null>(null);
   const [errorNotification, setErrorNotification] = useState<string | null>(null);
 
+  // Match-specific Scorer Requests queue (Sports Coordinator & Super Admin)
+  const [matchScorerRequests, setMatchScorerRequests] = useState<Array<{
+    id: string;
+    match_id: string;
+    scorer_id: string;
+    scorer_email: string;
+    scorer_name?: string | null;
+    status: "pending" | "approved" | "rejected";
+    reviewed_by?: string | null;
+    created_at: string;
+  }>>([]);
+  const [isLoadingMatchScorerRequests, setIsLoadingMatchScorerRequests] = useState<boolean>(false);
+  const [processingScorerReqId, setProcessingScorerReqId] = useState<string | null>(null);
+
   // Auth & 3-Tier Approval State (strictly gated by authenticated Supabase session)
   const [currentUserRole, setCurrentUserRole] = useState<"super_admin" | "sports_coordinator" | "admin">("admin");
   const [currentUserName, setCurrentUserName] = useState<string>("Official");
@@ -690,12 +704,30 @@ export default function AdminPage() {
       } catch {}
     }
 
+    async function fetchCloudMatchScorerRequests() {
+      if (!hasSupabaseUrl || !navigator.onLine) return;
+      setIsLoadingMatchScorerRequests(true);
+      try {
+        const { data, error } = await (supabase as any)
+          .from("match_scorer_requests")
+          .select("id, match_id, scorer_id, scorer_email, scorer_name, status, reviewed_by, created_at")
+          .order("created_at", { ascending: false });
+        if (!error && Array.isArray(data)) {
+          setMatchScorerRequests(data);
+        }
+      } catch {
+      } finally {
+        setIsLoadingMatchScorerRequests(false);
+      }
+    }
+
     verifySupabaseSession();
     fetchCloudLookups();
     fetchCloudUserRoles();
     fetchMatchNotifications().then((list) => setMatchNotificationsList(list));
     fetchCloudFixtures();
     fetchCloudAuditLogs();
+    fetchCloudMatchScorerRequests();
 
     try {
       if (hasSupabaseUrl) {
@@ -706,7 +738,14 @@ export default function AdminPage() {
             { event: "*", schema: "public", table: "user_roles" },
             () => {
               fetchCloudUserRoles();
-    fetchMatchNotifications().then((list) => setMatchNotificationsList(list));
+              fetchMatchNotifications().then((list) => setMatchNotificationsList(list));
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "match_scorer_requests" },
+            () => {
+              fetchCloudMatchScorerRequests();
             }
           )
           .subscribe();
@@ -930,6 +969,136 @@ export default function AdminPage() {
           new_data: { details },
         });
       } catch {}
+    }
+  };
+
+  const handleApproveMatchScorerRequest = async (req: {
+    id: string;
+    match_id: string;
+    scorer_id: string;
+    scorer_email: string;
+    scorer_name?: string | null;
+  }) => {
+    if (currentUserRole !== "super_admin" && currentUserRole !== "sports_coordinator") {
+      showError("Only Sports Coordinators or Super Admin can approve match scorer requests.");
+      return;
+    }
+
+    setProcessingScorerReqId(req.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const { error: matchUpdateError } = await (supabase as any)
+        .from("matches")
+        .update({
+          assigned_scorer_id: req.scorer_id,
+          assigned_scorer_email: req.scorer_email,
+          assigned_scorer_name: req.scorer_name || req.scorer_email,
+        })
+        .eq("id", req.match_id);
+
+      if (matchUpdateError) {
+        showError(`Could not assign scorer to match: ${matchUpdateError.message}`);
+        return;
+      }
+
+      const { error: approveErr } = await (supabase as any)
+        .from("match_scorer_requests")
+        .update({
+          status: "approved",
+          reviewed_by: currentUserName,
+          reviewed_at: nowIso,
+        })
+        .eq("id", req.id);
+
+      if (approveErr) {
+        showError(`Failed to approve scorer request: ${approveErr.message}`);
+        return;
+      }
+
+      // Close/reject competing pending requests for this same match
+      await (supabase as any)
+        .from("match_scorer_requests")
+        .update({
+          status: "rejected",
+          reviewed_by: currentUserName,
+          reviewed_at: nowIso,
+        })
+        .eq("match_id", req.match_id)
+        .eq("status", "pending")
+        .neq("id", req.id);
+
+      setMatchScorerRequests((prev) =>
+        prev.map((item) => {
+          if (item.id === req.id) {
+            return { ...item, status: "approved", reviewed_by: currentUserName };
+          }
+          if (item.match_id === req.match_id && item.status === "pending") {
+            return { ...item, status: "rejected", reviewed_by: currentUserName };
+          }
+          return item;
+        })
+      );
+
+      await addAuditLog(
+        "APPROVE_MATCH_SCORER",
+        "match_scorer_requests",
+        `Assigned ${req.scorer_name || req.scorer_email} to match ${req.match_id}`,
+        req.match_id
+      );
+      showSuccess(`Approved ${req.scorer_name || req.scorer_email} to score this match.`);
+    } catch (err: any) {
+      showError(err?.message || "Unexpected error while approving match scorer.");
+    } finally {
+      setProcessingScorerReqId(null);
+    }
+  };
+
+  const handleRejectMatchScorerRequest = async (req: {
+    id: string;
+    match_id: string;
+    scorer_email: string;
+    scorer_name?: string | null;
+  }) => {
+    if (currentUserRole !== "super_admin" && currentUserRole !== "sports_coordinator") {
+      showError("Only Sports Coordinators or Super Admin can reject match scorer requests.");
+      return;
+    }
+
+    setProcessingScorerReqId(req.id);
+    try {
+      const { error } = await (supabase as any)
+        .from("match_scorer_requests")
+        .update({
+          status: "rejected",
+          reviewed_by: currentUserName,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq("id", req.id);
+
+      if (error) {
+        showError(`Failed to reject scorer request: ${error.message}`);
+        return;
+      }
+
+      setMatchScorerRequests((prev) =>
+        prev.map((item) =>
+          item.id === req.id
+            ? { ...item, status: "rejected", reviewed_by: currentUserName }
+            : item
+        )
+      );
+
+      await addAuditLog(
+        "REJECT_MATCH_SCORER",
+        "match_scorer_requests",
+        `Rejected scorer request from ${req.scorer_name || req.scorer_email} for match ${req.match_id}`,
+        req.match_id
+      );
+      showSuccess("Match scorer request rejected.");
+    } catch (err: any) {
+      showError(err?.message || "Unexpected error while rejecting scorer request.");
+    } finally {
+      setProcessingScorerReqId(null);
     }
   };
 
@@ -3819,6 +3988,11 @@ export default function AdminPage() {
           >
             <Calendar className="w-4 h-4" />
             <span>Sports Coordinator Panel</span>
+            {matchScorerRequests.filter((r) => r.status === "pending").length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white">
+                {matchScorerRequests.filter((r) => r.status === "pending").length}
+              </span>
+            )}
           </button>
         )}
 
@@ -4326,6 +4500,117 @@ export default function AdminPage() {
                 </button>
               </div>
             </form>
+          </section>
+
+          {/* Scorer Match Requests Approval Queue (Sports Coordinator & Super Admin) */}
+          <section className="bg-white rounded-xl border border-[#E2E8F0] p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-[#D97706]" />
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0F172A]">
+                    Scorer Match Requests ({matchScorerRequests.filter((r) => r.status === "pending").length} Pending)
+                  </h2>
+                  <p className="text-[11px] text-[#475569]">
+                    Approve a ground scorer for a specific match. Approving automatically assigns the match and closes competing pending requests for that match.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {isLoadingMatchScorerRequests ? (
+              <div className="py-6 text-center text-xs text-[#475569]">
+                Loading match scorer requests...
+              </div>
+            ) : matchScorerRequests.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#475569]">
+                No match-specific scorer requests submitted yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                      <th className="py-2.5 px-3">Match</th>
+                      <th className="py-2.5 px-3">Scorer</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {matchScorerRequests.map((req) => {
+                      const matchInfo = fixturesList.find((m) => m.id === req.match_id);
+                      const isProcessing = processingScorerReqId === req.id;
+                      return (
+                        <tr key={req.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-3">
+                            {matchInfo ? (
+                              <div>
+                                <div className="font-bold text-[#0F172A]">
+                                  {matchInfo.team_a_code} vs {matchInfo.team_b_code}
+                                </div>
+                                <div className="text-[10px] text-[#475569]">
+                                  {matchInfo.sport_name} ({matchInfo.bracket_gender.toUpperCase()}) • {matchInfo.stage_label}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="font-mono text-[11px] text-slate-600">{req.match_id}</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-[#0F172A]">
+                              {req.scorer_name || req.scorer_email}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#475569]">
+                              {req.scorer_email}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                                req.status === "approved"
+                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                  : req.status === "rejected"
+                                  ? "bg-rose-100 text-rose-800 border border-rose-200"
+                                  : "bg-amber-100 text-amber-800 border border-amber-200"
+                              }`}
+                            >
+                              {req.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            {req.status === "pending" ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isProcessing}
+                                  onClick={() => handleApproveMatchScorerRequest(req)}
+                                  className="py-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold transition-colors"
+                                >
+                                  {isProcessing ? "..." : "Approve"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessing}
+                                  onClick={() => handleRejectMatchScorerRequest(req)}
+                                  className="py-1 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 text-[11px] font-bold transition-colors"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                {req.reviewed_by ? `By ${req.reviewed_by}` : "Reviewed"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           {/* Tournament Draw Generator */}
